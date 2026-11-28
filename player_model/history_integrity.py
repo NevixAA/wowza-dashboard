@@ -172,6 +172,14 @@ def merge_history(existing: pd.DataFrame, fresh: pd.DataFrame,
                 continue
             gap = (keep[c].isna() & new[c].notna()).to_numpy()
             if gap.any():
+                # STORED FLOATS ARE float32 (pipeline._save_history), a fresh collect's are float64, and
+                # pandas 3 refuses a lossy setitem ("Invalid value ... for dtype 'float32'"). From the
+                # 2026-11-24 run every collect died here and refused to write, so player_history froze at
+                # 2026-11-23 for five days. Widen the stored column first (float32 -> float64 is exact;
+                # _save_history narrows it back on write): no stored value changes.
+                if (pd.api.types.is_float_dtype(keep[c]) and pd.api.types.is_numeric_dtype(new[c])
+                        and keep[c].dtype != new[c].dtype):
+                    keep[c] = keep[c].astype(np.promote_types(keep[c].dtype, np.float64))
                 keep.loc[keep.index[gap], c] = new.loc[new.index[gap], c].to_numpy()
                 stats["filled_cells"] += int(gap.sum())
         recs = []

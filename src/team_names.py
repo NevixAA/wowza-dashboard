@@ -422,6 +422,36 @@ _RESULT_ALIASES = {
     # football-data 2026/27 has 'Hertha' (and 'Hertha BSC' for one August round), API-Football 'Hertha BSC'.
     # A pool holding both spellings is refused (one club, two names), never split.
     "hertha berlin": ("hertha", "hertha bsc"),  # Bundesliga 2
+    # 2026-11-28 (specials settlement + a scan of every result bank). Resolution stays LEAGUE-SCOPED:
+    # each entry only acts on one league's pool of one bank, and only when resolve() found nothing.
+    # FIXTURE-LEVEL proof for each pair: the SAME match (league, date, the other club spelled identically,
+    # the same FT score) sits in two banks - football-data (fd_history) and API-Football (af_history /
+    # af_results_recent / af_team_cards_std / the provider season lists) - with the two spellings in the
+    # club's slot, and each spelling is forced onto exactly ONE other spelling. Fixtures in brackets.
+    # Settlement only, like everything in this table: _ALIASES (model inputs) is not touched.
+    "jef united chiba": "chiba",                # Japan J-League (9; config/af_history_proven_aliases.json 13 dates)
+    "mito hollyhock": "mito",                   # Japan J-League (8; proven aliases 13 dates)
+    "oxford utd": "oxford",                     # League One (1; fd_raw_crosswalk: fd 'Oxford' -> 'Oxford Utd', 87 rows)
+    "aek athens fc": "aek",                     # Greek Super League (5 + 23)
+    "aris thessalonikis": "aris",               # Greek Super League (6 + 21)
+    "levadiakos": "levadeiakos",                # Greek Super League (5 + 22)
+    "ofi crete": "ofi",                         # Greek Super League (7 + 21)
+    "olympiakos piraeus": "olympiakos",         # Greek Super League (6 + 24)
+    "celta b": "celta de vigo ii",              # La Liga 2 (9 + 1)
+    "sociedad b": "real sociedad ii",           # La Liga 2 (7 + 30)
+    "kooteepee": "ktp",                         # Finland Veikkausliiga (13)
+    "braintree town": "braintree",              # National League (32)
+    "truro city": "truro",                      # National League (32)
+    "fc arges": "arges pitesti",                # Romanian Superliga (4 + 13)
+    "corvinul hunedoara": "corvinul",           # Romanian Superliga (2 + 3)
+    "csikszereda m ciuc": "csikszereda",        # Romanian Superliga (2 + 15)
+    "din bucuresti": "dinamo bucuresti",        # Romanian Superliga (8)
+    "fc rapid bucuresti": "rapid",              # Romanian Superliga (3 + 12)
+    "metaloglobus bucharest": "metaloglobus",   # Romanian Superliga (12)
+    "petrolul ploiesti": "petrolul",            # Romanian Superliga (4 + 14)
+    "sepsi osk sfantu gheorghe": "sepsi sf gheorghe",  # Romanian Superliga (2 + 3)
+    "universitatea cluj": "u cluj",             # Romanian Superliga (3 + 13)
+    "fatih karagumruk": "karagumruk",           # Turkish Super Lig (18)
 }
 
 
