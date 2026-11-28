@@ -25,5 +25,6 @@ __pycache__/
 /config/research_tracker.json
 /config/threshold_applied.json
 /config/threshold_approvals.json
+/config/top3_tiers_p11.json
 /config/track_registry.json
 /telegram_bot/notified.json

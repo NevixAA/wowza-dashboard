@@ -8,7 +8,8 @@ SOURCES (read, never written):
                                                   (id + sha256) that is approved
   output/threshold_proposals/<namespace>/latest.json -> path of that proposal (the ONE pointer whose id is the
                                                   approval's: bars_oddsapi_hist for bade2c0b, bars_p11v2 for the
-                                                  owner-approved P11 proposal of 2026-11-18); its id and hash must
+                                                  owner-approved P11 proposal of 2026-11-18, bars_p11v3med for the
+                                                  P11 v3 install of 2026-11-28); its id and hash must
                                                   equal the approval's, or the page says so and shows nothing
   <proposal>.json  entries[].proposed.bars_opt    each served cell: qualifying bar (valuable_th, the ONE bar a
                                                   tip must clear since 2026-11-11), TIER2 boundary
@@ -38,7 +39,12 @@ POLICY = ROOT / "config" / "bankroll_policy.json"
 PROPOSAL_DIR = ROOT / "output" / "threshold_proposals" / "bars_oddsapi_hist"
 LATEST = PROPOSAL_DIR / "latest.json"
 #: every proposal namespace's pointer; the approved proposal's is the one whose proposal_id is the approval's
-POINTERS = (LATEST, ROOT / "output" / "threshold_proposals" / "bars_p11v2" / "latest.json")
+POINTERS = (LATEST, *(ROOT / "output" / "threshold_proposals" / ns / "latest.json"
+                      for ns in ("bars_p11v2", "bars_p11v3", "bars_p11v3med")))
+#: the served tier config names the bars proposal its tiers were fitted on (P11 v3 2026-11-28: two approvals share one
+#: approved_at - median O/U 2.5 TP-2026-11-24-100cf25c + D1 TP-2026-11-24-7e5f3889, whose non-O/U entries are
+#: identical; the median proposal carries every served cell, so it is the registry shown)
+TIERS = ROOT / "config" / "top3_tiers_p11.json"
 
 MSIDE_LABEL = {"over25_over": "O/U 2.5 Over", "over25_under": "O/U 2.5 Under", "btts_yes": "BTTS Yes",
                "over15_over": "Over 1.5", "over35_over": "Over 3.5", "ht_over05_over": "HT Over 0.5",
@@ -64,7 +70,13 @@ def approved() -> dict | None:
     """The newest owner approval (by approved_at), or None."""
     a = _json(APPROVALS) or {}
     rows = [x for x in (a.get("approvals") or []) if x.get("proposal_id") and x.get("approved_at")]
-    return max(rows, key=lambda x: str(x["approved_at"])) if rows else None
+    if not rows:
+        return None
+    newest = max(str(x["approved_at"]) for x in rows)
+    top = [x for x in rows if str(x["approved_at"]) == newest]
+    # a tie (one owner decision, several proposals): the proposal the approved tier config names
+    named = str((_json(TIERS) or {}).get("bars_proposal_id") or "")
+    return next((x for x in top if x["proposal_id"] == named), top[0])
 
 
 def load() -> dict:
@@ -131,6 +143,27 @@ def _stake(policy: dict | None, track: str, mside: str, league: str) -> tuple[st
     return str(e.get("state")), (None if bf is None else round(100 * float(bf), 3))
 
 
+#: the production params files (written only by src/threshold_apply): what actually serves
+PARAMS_STD = ROOT / "models" / "best_params_standard.json"
+PARAMS_SIDE = ROOT / "models" / "best_params_side_markets.json"
+NOT_SERVED = "NOT SERVED (no applied bar)"
+
+
+def production_cells() -> dict:
+    """{(track, mside, league): bars_opt cell} of every cell the production params serve (each carries its
+    `_entry_id`). P11 v3 (2026-11-28) changed only the entries that moved, so a cell unchanged since P11 v2 has no
+    entry in the v3 proposal but still serves its applied bar."""
+    out = {}
+    std, side = _json(PARAMS_STD) or {}, _json(PARAMS_SIDE) or {}
+    by_market = {"ou25": std, **{m: v for m, v in side.items() if isinstance(v, dict)}}
+    for m, leagues in by_market.items():
+        for lg, e in (leagues or {}).items():
+            for _side, c in (((e or {}).get("bars_opt") if isinstance(e, dict) else None) or {}).items():
+                if isinstance(c, dict) and c.get("valuable_th") is not None:
+                    out[(c.get("track"), c.get("mside"), c.get("league"))] = {**c, "_entry_id": f"{m}|{lg}"}
+    return out
+
+
 def served_cells(proposal: dict) -> dict:
     """{(track, mside, league): bars_opt cell} of every proposal entry (each carries its `_entry_id`)."""
     out = {}
@@ -156,7 +189,7 @@ def cells_frame(data: dict) -> pd.DataFrame:
     pr, ev = data.get("proposal"), data.get("evidence")
     if not pr or not ev:
         return pd.DataFrame(columns=COLUMNS)
-    served = served_cells(pr)
+    served = {**served_cells(pr), **production_cells()}     # production wins: it is what serves
     wd, ex = withdrawals(data.get("approval"))
     rows, seen = [], set()
     for x in ev["league_market_status"]:
@@ -171,8 +204,9 @@ def cells_frame(data: dict) -> pd.DataFrame:
             reason = " / ".join(str(v) for v in (x.get("reason"), x.get("detail")) if v) or "—"
             rows.append({"League": k[2], "Market": MSIDE_LABEL.get(k[1], k[1]), "Track": k[0], "Status": status,
                          "Qualifying bar": None, "Measure": "—", "Odds range": "—", "Mode": "—",
-                         "TIER2 boundary": None, "Stake": "OFF (no tip)" if status == "OFF" else state,
-                         "Stake %": 0.0 if status == "OFF" else frac, "Basis / reason": reason,
+                         "TIER2 boundary": None,
+                         "Stake": "OFF (no tip)" if status == "OFF" else NOT_SERVED,
+                         "Stake %": 0.0, "Basis / reason": reason,
                          "Study status": status})
             continue
         eid = c.get("_entry_id")
