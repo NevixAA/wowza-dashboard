@@ -30,6 +30,19 @@ SIGNAL_META = {
 FULL_TIME = 90
 
 
+def _minute_or_none(minute):
+    """A recorded minute as an int, or None when it is missing (None / NaN / blank). Missing stays missing:
+    never invent a minute, just drop the progress bar."""
+    if minute is None:
+        return None
+    try:
+        if pd.isna(minute):
+            return None
+        return int(minute)
+    except (TypeError, ValueError):
+        return None
+
+
 def chip(icon: str, word: str, tone: str = "INFO") -> str:
     """Icon + word as a theme-aware native badge (never colour alone)."""
     return f":{ui.TONE_COLOUR.get(tone, 'gray')}-badge[{ui._md_safe(icon)} {ui._md_safe(word)}]"
@@ -53,9 +66,11 @@ def live_match_card(*, match: str, league: str = "", minute=None, score: str = "
                     unsafe_allow_html=True)
         if chips:
             st.markdown(chips)
-        if minute is not None:
-            m = int(minute)
+        m = _minute_or_none(minute)
+        if m is not None:
             st.progress(round(min(m / FULL_TIME, 1.0), 2), text=f"⏱ {m}' · ⚽ Score {score}" if score != "" else f"⏱ {m}'")
+        elif minute is not None and score != "":
+            st.caption(f"⏱ minute not recorded · ⚽ Score {score}")
         if stats:
             ui.stat_line(stats)
         if note:
@@ -70,7 +85,7 @@ def signal_values(row) -> dict:
     is_under = "UNDER" in bet
     fair_odds = row["fair_under_odds"] if is_under else row["fair_over_odds"]
     live_p = row["live_p_under"] if is_under else row["live_p_over"]
-    return {"icon": icon, "match": row["match"], "league": row["league"], "minute": int(row["elapsed_mins"]),
+    return {"icon": icon, "match": row["match"], "league": row["league"], "minute": _minute_or_none(row["elapsed_mins"]),
             "score": row["score"], "signal": row["signal_type"], "bet": bet,
             "stats": [("Bet", f"{bet}"), ("Fair price", f"{fair_odds}"),
                       (f"Live P({'UNDER' if is_under else 'OVER'})", f"{live_p * 100:.0f}%"),
