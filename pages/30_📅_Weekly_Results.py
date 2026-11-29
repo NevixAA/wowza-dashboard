@@ -1,0 +1,143 @@
+"""Weekly Results - one Clean Record week at a glance (owner 2026-11-29 "build weekly results page").
+
+For the chosen week (default the latest): TOP-3 settled / won / flat P/L, the staked picks (logical 0.5%), props TOP-3,
+how many predictions were scored; the TOP-3 picks; every model x market over all leagues (settled, pending, success %,
+expected %, diff, Brier); and league x model x market with league and model filters (Championship pre-selected).
+
+VIEWER ONLY, Clean Record weeks only (from config/trustworthy_performance.json clean_record_start_utc). Reads the
+committed files the app already reads, through their existing loaders (dashboard_data/weekly_results.py): the
+first-sight snapshot of output/prediction_gw_dataset.parquet, output/top3_league_ledger.csv and
+output/props_top3_ledger.csv. NO bookmaker name and NO price or odds column is shown (owner rule: Wowza predictions
+only); P/L is in flat units. A missing value is shown as '–', never as 0.
+"""
+import sys
+from pathlib import Path
+
+import pandas as pd
+import streamlit as st
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from dashboard_access import require, current_tier  # noqa: E402
+require("pro")
+
+st.set_page_config(page_title="Wowza | Weekly Results", page_icon="📅", layout="wide")
+
+import dashboard_ui as ui  # noqa: E402
+from dashboard_data import weekly_results as W  # noqa: E402
+
+ui.page_header("Weekly Results",
+               "Every prediction the models made in one week, first-sight snapshot, scored against real results, "
+               "and the week's TOP-3 picks. Expected % is what the model itself predicted: success close to "
+               "expected means honest probabilities.",
+               eyebrow_text="Performance · Clean Record weeks", state="LIVE")
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _load():
+    """(gw dataset Clean Record first sight, TOP-3 picks, props picks, problems, start)."""
+    from dashboard_data import admin_board as AB
+    from dashboard_data import clean_record as CR
+    from dashboard_data import prediction_gw_view as GV
+    from dashboard_data import props_top3_view as PV
+    problems = []
+    start = CR.start_ts()
+    try:
+        gw = W.clean_predictions(GV.load())
+    except (OSError, ValueError, ImportError) as e:
+        gw = pd.DataFrame()
+        problems.append(f"output/{GV.DATASET.name} cannot be read ({type(e).__name__})")
+    led = AB.read_csv(AB.LEDGER)
+    if led.empty:
+        problems.append("output/top3_league_ledger.csv is empty or absent")
+    props = PV.load_picks()
+    if props.empty:
+        problems.append("output/props_top3_ledger.csv is empty or absent")
+    return gw, W.clean_picks(led, start), W.clean_picks(props, start), problems, start
+
+
+GW, TOP3, PROPS, PROBLEMS, START = _load()
+for p in PROBLEMS:
+    st.warning(f"{p}. Its part of the page is missing, not zero.")
+
+WEEKS = W.weeks(GW, TOP3, PROPS)
+if not WEEKS:
+    ui.empty_state("NO_DATA", f"No Clean Record week yet (start {START:%d.%m.%Y %H:%M} UTC).")
+    st.stop()
+
+
+def _week_text(w: str) -> str:
+    d = W.week_dates(w)
+    a, b = (pd.Timestamp(d[0]), pd.Timestamp(d[1]))
+    return f"Week {int(w.split('-W')[1])} · {a:%d %b} – {b:%d %b %Y}"
+
+
+c1, c2 = st.columns([2, 3])
+week = c1.selectbox("Week", WEEKS, index=0, format_func=_week_text, key="wr_week")
+c2.caption(f"Clean Record from {START:%d.%m.%Y %H:%M} UTC. Gameweek = Monday–Sunday (the TOP-3 league week). "
+           "Late games, props, corners, cards and Pro settle the night after they are played.")
+
+gw_w = W.week_slice(GW, week, "gw")
+t3_w = W.week_slice(TOP3, week, "week")
+pr_w = W.week_slice(PROPS, week, "week")
+
+# ═══ SUMMARY ══════════════════════════════════════════════════════════════════════════════════════════════════════
+S = W.summary(t3_w, pr_w, gw_w)
+ui.metric_grid(W.tiles(S), per_row=3)
+
+# ═══ TOP-3 PICKS ══════════════════════════════════════════════════════════════════════════════════════════════════
+ui.section_header("TOP-3 picks", "T1 best value · T2 safest · T3 risky value. P/L in flat units (1 unit per pick); "
+                                 "the stake label is the pick's frozen stake decision.")
+picks, hidden = W.picks_table(t3_w, hide_upcoming=current_tier() == "free")
+if picks.empty and not hidden:
+    ui.empty_state("NO_DATA", "No TOP-3 pick this week.")
+else:
+    ui.compact_table(picks, {"P/L (units)": ui.text_col("P/L (units)", help="Flat units; '–' = not settled.")},
+                     height=min(640, 38 + 35 * max(len(picks), 1)))
+if hidden:
+    st.caption(f"{hidden} upcoming pick(s) of this week are shown in Wowza Pro.")
+
+# ═══ EVERY MODEL AND MARKET, ALL LEAGUES ══════════════════════════════════════════════════════════════════════════
+RCFG = {"Success %": ui.text_col("Success %", help="The model's own pick happened: hits / settled."),
+        "Expected %": ui.text_col("Expected %", help="The model's average probability for its pick, on the settled "
+                                                     "predictions."),
+        "Diff (pp)": ui.text_col("Diff (pp)", help="Success minus expected, percentage points."),
+        "Brier": ui.text_col("Brier", help="Lower is better."),
+        "Versions": ui.num_col("Versions", fmt="%d", help="Model versions in this row (a refit during the week "
+                                                         "adds one).")}
+ui.section_header("Every model and market, all leagues",
+                  "First-sight predictions of this week. '–' = nothing settled yet.")
+if gw_w.empty:
+    ui.empty_state("NO_DATA", "No Clean Record prediction in this week.")
+else:
+    only = st.toggle("Settled rows only", value=True, key="wr_tot_settled")
+    ui.compact_table(W.rate_table(gw_w, with_league=False, settled_only=only), RCFG)
+
+# ═══ BY LEAGUE ════════════════════════════════════════════════════════════════════════════════════════════════════
+ui.section_header("By league", "League × model × market. Small samples move a lot: read a rate next to its settled "
+                               "count. For rare events (props, combos, goal bands) the most likely outcome is usually "
+                               "NO, so success is high by construction: judge them on expected % and Brier.")
+if not gw_w.empty:
+    leagues = sorted(gw_w["league"].dropna().unique())
+    models = sorted(gw_w["model_id"].dropna().unique(), key=W.model_label)
+    f1, f2, f3 = st.columns([3, 3, 2])
+    lg = f1.selectbox("League", ["ALL"] + leagues, key="wr_league",
+                      index=(leagues.index("Championship") + 1) if "Championship" in leagues else 0,
+                      format_func=lambda s: "All leagues" if s == "ALL" else s)
+    md = f2.selectbox("Model", ["ALL"] + models, key="wr_model",
+                      format_func=lambda m: "All models" if m == "ALL" else W.model_label(m))
+    only_l = f3.toggle("Settled rows only", value=True, key="wr_lg_settled")
+    v = gw_w
+    if lg != "ALL":
+        v = v[v["league"] == lg]
+    if md != "ALL":
+        v = v[v["model_id"] == md]
+    t = W.rate_table(v, with_league=True, settled_only=only_l)
+    if t.empty:
+        ui.empty_state("NO_DATA", "No row for these filters.")
+    else:
+        ui.compact_table(t, RCFG, height=min(640, 38 + 35 * len(t)))
+st.caption("Sources: output/prediction_gw_dataset.parquet (first sight, Clean Record), output/top3_league_ledger.csv, "
+           "output/props_top3_ledger.csv. No price is read for display.")
+
+from utils.disclaimer import disclaimer_footer  # noqa: E402
+disclaimer_footer()

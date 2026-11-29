@@ -1,0 +1,239 @@
+"""Weekly Results page - one Clean Record week of TOP-3, props TOP-3 and every model's predictions (owner 2026-11-29).
+
+VIEWER ONLY. Pure builders over the committed files the app already reads, through their existing loaders:
+  * output/prediction_gw_dataset.parquet   dashboard_data/prediction_gw_view.load()  (sums per GW x league x model x
+                                           version x market x line x snapshot x Clean Record flag; no price)
+  * output/top3_league_ledger.csv          dashboard_data/admin_board.read_csv() + top3_frame() (odds never passed)
+  * output/props_top3_ledger.csv           dashboard_data/props_top3_view.load_picks()
+
+RULES
+  * Clean Record only: dataset rows with clean_record True, ledger picks issued at or after the Clean Record start
+    (config/trustworthy_performance.json clean_record_start_utc, dashboard_data/clean_record.start_ts()).
+  * Predictions: the FIRST-SIGHT snapshot only (the first prediction a model made for the match).
+  * No bookmaker name and no price or odds column is ever returned. P/L in flat units is allowed (owner rule).
+  * Rates are re-derived from the stored SUMS: success = hits / settled, expected = sum of the pick probabilities /
+    settled, Brier = brier_sum / settled. A rate with no settled question is None and is shown as MISSING ("–"),
+    never 0.
+"""
+from __future__ import annotations
+
+import datetime as _dt
+
+import pandas as pd
+
+MISSING = "–"
+SNAPSHOT = "first_sight"
+#: graded results of the two ledgers; anything else (empty) is still pending
+WIN, LOSS, VOID = "WIN", "LOSS", "VOID"
+GRADED = (WIN, LOSS, VOID, "PUSH", "HALF_WIN", "HALF_LOSS")
+#: never returned by any builder here (owner rule: the app shows Wowza predictions only)
+PRICE_WORDS = ("odds", "price", "bookmaker", "book")
+PICK_COLUMNS = ["League", "Tier", "Match", "Kickoff (UTC)", "Pick", "Stake", "Result", "P/L (units)"]
+RATE_COLUMNS = ["Settled", "Pending", "Success %", "Expected %", "Diff (pp)", "Brier"]
+
+
+# ── weeks ────────────────────────────────────────────────────────────────────────────────────────
+def week_of(league_week_id) -> str:
+    """'2026-W48' from 'Premier League|2026-W48'; '' when the id has no week."""
+    s = str(league_week_id or "")
+    return s.split("|", 1)[1] if "|" in s else ""
+
+
+def week_dates(week: str) -> tuple[str, str] | None:
+    """(Monday, Sunday) as 'YYYY-MM-DD' of an ISO week id '2026-W48', or None when it is not one."""
+    try:
+        y, w = str(week).split("-W")
+        mon = _dt.date.fromisocalendar(int(y), int(w), 1)
+    except (ValueError, TypeError):
+        return None
+    return mon.isoformat(), (mon + _dt.timedelta(days=6)).isoformat()
+
+
+def _ts(s) -> pd.Series:
+    return pd.to_datetime(s, utc=True, errors="coerce")
+
+
+def clean_picks(ledger: pd.DataFrame | None, start) -> pd.DataFrame:
+    """Ledger picks issued at or after the Clean Record start, with a `week` column. A pick without a readable
+    issued_at is not Clean Record (never assumed in)."""
+    if ledger is None or ledger.empty or "issued_at" not in ledger.columns:
+        return pd.DataFrame(columns=list(ledger.columns if ledger is not None else []) + ["week"])
+    d = ledger[_ts(ledger["issued_at"]) >= pd.Timestamp(start)].copy()
+    d["week"] = d["league_week_id"].map(week_of)
+    return d[d["week"] != ""]
+
+
+def clean_predictions(gw: pd.DataFrame | None) -> pd.DataFrame:
+    """Clean Record, first-sight rows of the gameweek dataset."""
+    if gw is None or gw.empty:
+        return pd.DataFrame()
+    return gw[(gw["clean_record"] == True) & (gw["snapshot"] == SNAPSHOT)]   # noqa: E712 - bool column
+
+
+def weeks(gw_clean: pd.DataFrame, top3_clean: pd.DataFrame, props_clean: pd.DataFrame) -> list[str]:
+    """Every Clean Record week with any prediction or pick, newest first."""
+    found = set()
+    if gw_clean is not None and len(gw_clean):
+        found |= set(gw_clean["gw"].astype(str))
+    for d in (top3_clean, props_clean):
+        if d is not None and len(d):
+            found |= set(d["week"].astype(str))
+    return sorted((w for w in found if week_dates(w)), reverse=True)
+
+
+# ── summary tiles ────────────────────────────────────────────────────────────────────────────────
+def _result(d: pd.DataFrame) -> pd.Series:
+    return d["result"].astype(str).str.strip().str.upper() if "result" in d.columns else pd.Series(dtype=str)
+
+
+def _record(d: pd.DataFrame) -> dict:
+    """picks / graded / won / lost / void / flat P/L (None when no graded pick carries a P/L)."""
+    r = _result(d)
+    graded = r.isin(GRADED)
+    pnl = pd.to_numeric(d.loc[graded, "flat_pnl"], errors="coerce").dropna() if "flat_pnl" in d.columns \
+        else pd.Series(dtype=float)
+    return {"picks": int(len(d)), "settled": int(graded.sum()), "won": int((r == WIN).sum()),
+            "lost": int((r == LOSS).sum()), "void": int((r == VOID).sum()),
+            "pending": int(len(d) - graded.sum()),
+            "pnl": round(float(pnl.sum()), 2) if len(pnl) else None}
+
+
+def is_staked(d: pd.DataFrame) -> pd.Series:
+    """A pick carries the logical 0.5% stake (either ledger shape, admin_board.stake_label; 'cannot tell' = not
+    counted as staked)."""
+    from dashboard_data import admin_board as AB
+    if d is None or d.empty:
+        return pd.Series(False, index=getattr(d, "index", None), dtype=bool)
+    return pd.Series([AB.stake_label(r)[0] is True for r in d.to_dict("records")], index=d.index, dtype=bool)
+
+
+def summary(top3_week: pd.DataFrame, props_week: pd.DataFrame, gw_week: pd.DataFrame) -> dict:
+    """The page's tiles for one week."""
+    t = top3_week if top3_week is not None else pd.DataFrame()
+    p = props_week if props_week is not None else pd.DataFrame()
+    staked = t[is_staked(t)] if len(t) else t
+    scored = int(gw_week["settled"].sum()) if gw_week is not None and len(gw_week) else 0
+    pending = int(gw_week["pending"].sum()) if gw_week is not None and len(gw_week) else 0
+    return {"top3": _record(t), "staked": _record(staked), "props": _record(p),
+            "predictions": {"scored": scored, "pending": pending,
+                            "models": int(gw_week["model_id"].nunique()) if gw_week is not None and len(gw_week) else 0}}
+
+
+def fmt_units(x) -> str:
+    return MISSING if x is None or pd.isna(x) else f"{float(x):+.2f}u"
+
+
+def fmt_rate(x, dp: int = 1) -> str:
+    return MISSING if x is None or pd.isna(x) else f"{float(x):.{dp}f}"
+
+
+def fmt_diff(x) -> str:
+    return MISSING if x is None or pd.isna(x) else f"{round(float(x), 1) + 0.0:+.1f}"     # never '-0.0'
+
+
+def tiles(s: dict) -> list[dict]:
+    """metric_grid items: label / value / help. Missing figures are '–'."""
+    t, k, p, q = s["top3"], s["staked"], s["props"], s["predictions"]
+    return [
+        {"label": "TOP-3 settled", "value": f"{t['settled']} / {t['picks']}",
+         "help": f"{t['won']} won · {t['lost']} lost · {t['void']} void · flat P/L {fmt_units(t['pnl'])} "
+                 "(1 unit per pick)."},
+        {"label": "TOP-3 flat P/L", "value": fmt_units(t["pnl"]),
+         "help": f"{t['won']} won of {t['settled']} settled; {t['pending']} still to play."},
+        {"label": "Staked (logical 0.5%)", "value": f"{k['won']} / {k['settled']} won",
+         "help": f"{k['picks']} staked picks; flat P/L {fmt_units(k['pnl'])}."},
+        {"label": "Staked flat P/L", "value": fmt_units(k["pnl"]),
+         "help": "Flat units on the staked picks only."},
+        {"label": "Props TOP-3", "value": f"{p['won']} / {p['settled'] - p['void']} won",
+         "help": f"{p['picks']} picks, {p['void']} void, {p['pending']} still to play; flat P/L "
+                 f"{fmt_units(p['pnl'])}. No stake: props are not proven yet."},
+        {"label": "Predictions scored", "value": f"{q['scored']:,}",
+         "help": f"Settled first-sight predictions of {q['models']} models this week; {q['pending']:,} pending."},
+    ]
+
+
+# ── TOP-3 picks ──────────────────────────────────────────────────────────────────────────────────
+def picks_table(top3_week: pd.DataFrame, now=None, hide_upcoming: bool = False) -> tuple[pd.DataFrame, int]:
+    """(display rows sorted by kickoff, number of upcoming picks hidden). Built with admin_board.top3_frame WITHOUT
+    odds; every price column is dropped. `hide_upcoming` drops picks that have not kicked off (Free tier)."""
+    from dashboard_data import admin_board as AB
+    if top3_week is None or top3_week.empty:
+        return pd.DataFrame(columns=PICK_COLUMNS), 0
+    d = top3_week.drop(columns=[c for c in AB.PRICE_COLUMNS if c in top3_week.columns])
+    hidden = 0
+    if hide_upcoming:
+        now = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
+        ko = pd.Series([AB.pick_kickoff(r) for r in d.to_dict("records")], index=d.index)
+        keep = ko.notna() & (ko <= now)
+        hidden = int((~keep).sum())
+        d = d[keep]
+    f = AB.top3_frame(d, None)
+    f = f.sort_values(["Kickoff (UTC)", "League", "Tier"], kind="mergesort")
+    out = pd.DataFrame({
+        "League": f["League"], "Tier": f["Tier"], "Match": f["Match"], "Kickoff (UTC)": f["Kickoff (UTC)"],
+        "Pick": f["Pick"], "Stake": f["Stake"],
+        "Result": f["Result"].astype(str).str.upper().replace({"PENDING": "pending"}),
+        "P/L (units)": [fmt_units(x) for x in f["P/L (units)"]]})
+    return out.reset_index(drop=True), hidden
+
+
+# ── model x market tables ────────────────────────────────────────────────────────────────────────
+def rates(d: pd.DataFrame, by: list[str]) -> pd.DataFrame:
+    """Sums per `by` and the re-derived rates (fractions; None where nothing settled)."""
+    sums = ["predictions", "settled", "pending", "hits", "pick_prob_sum", "brier_sum"]
+    if d is None or d.empty:
+        return pd.DataFrame(columns=by + sums + ["versions", "success", "expected", "diff", "brier"])
+    g = d.groupby(by, sort=True, dropna=False)[sums].sum().reset_index()
+    v = d.groupby(by, sort=True, dropna=False)["model_version"].nunique().reset_index(name="versions")
+    g = g.merge(v, on=by, how="left")
+    n = g["settled"].where(g["settled"] > 0)
+    g["success"] = g["hits"] / n
+    g["expected"] = g["pick_prob_sum"] / n
+    g["diff"] = g["success"] - g["expected"]
+    g["brier"] = g["brier_sum"] / n
+    return g
+
+
+def _labels():
+    from dashboard_data import predictions_view as V
+    return V.model_label, V.market_label
+
+
+def model_label(m) -> str:
+    """The Predictions page's model label without its parenthetical note ('Pro combos')."""
+    return _labels()[0](m).split(" (")[0]
+
+
+def rate_table(d: pd.DataFrame, with_league: bool, settled_only: bool = False) -> pd.DataFrame:
+    """Display table: (League,) Model, Market, Settled, Pending, Success %, Expected %, Diff (pp), Brier, Versions.
+    Rates as text with one decimal (Brier three); a rate with nothing settled is '–'."""
+    by = (["league"] if with_league else []) + ["model_id", "market"]
+    g = rates(d, by)
+    if settled_only:
+        g = g[g["settled"] > 0]
+    if g.empty:
+        return pd.DataFrame(columns=(["League"] if with_league else []) + ["Model", "Market"] + RATE_COLUMNS
+                            + ["Versions"])
+    _, mk = _labels()
+    out = pd.DataFrame({"League": g["league"]} if with_league else {})
+    out["Model"] = g["model_id"].map(model_label)
+    out["Market"] = g["market"].map(mk)
+    out["Settled"] = g["settled"].astype(int)
+    out["Pending"] = g["pending"].astype(int)
+    out["Success %"] = [fmt_rate(None if pd.isna(x) else 100 * x) for x in g["success"]]
+    out["Expected %"] = [fmt_rate(None if pd.isna(x) else 100 * x) for x in g["expected"]]
+    out["Diff (pp)"] = [fmt_diff(None if pd.isna(x) else 100 * x) for x in g["diff"]]
+    out["Brier"] = [fmt_rate(x, 3) for x in g["brier"]]
+    out["Versions"] = g["versions"].astype(int)
+    return out.reset_index(drop=True)
+
+
+def week_slice(d: pd.DataFrame, week: str, col: str) -> pd.DataFrame:
+    if d is None or d.empty or col not in d.columns:
+        return pd.DataFrame(columns=list(d.columns) if d is not None else [])
+    return d[d[col].astype(str) == str(week)]
+
+
+def leaks_price(df: pd.DataFrame) -> list[str]:
+    """Columns whose name carries a price / bookmaker word (must be empty for every table of the page)."""
+    return [c for c in df.columns if any(w in str(c).lower() for w in PRICE_WORDS)]
