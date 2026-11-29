@@ -298,6 +298,7 @@ def fetch(rows: list[dict]) -> list[dict]:
         yes_books, no_books = [], []                  # D6: the books behind each median
         alt = {1.5: ([], []), 3.5: ([], [])}          # line -> (over prices, under prices)
         alt_books = {1.5: [], 3.5: []}                # line -> the books of the over prices
+        alt_ubooks = {1.5: [], 3.5: []}               # line -> the books of the under prices
         for bm in data.get("bookmakers", []):
             for mkt in bm.get("markets", []):
                 if mkt.get("key") == "alternate_totals":
@@ -310,8 +311,7 @@ def fetch(rows: list[dict]) -> list[dict]:
                         if pt not in alt or pr <= 1.0 or side not in ("OVER", "UNDER"):
                             continue
                         alt[pt][0 if side == "OVER" else 1].append(pr)
-                        if side == "OVER":
-                            alt_books[pt].append(bm.get("key", ""))
+                        (alt_books if side == "OVER" else alt_ubooks)[pt].append(bm.get("key", ""))
                         book_rows.append({
                             "snapshot_ts": snap_ts, "league": r.get("league", ""),
                             "match_date": str(r.get("date", ""))[:10],
@@ -366,6 +366,13 @@ def fetch(rows: list[dict]) -> list[dict]:
                 r[col] = float(statistics.median(ov))
                 r[f"{col}_book"] = book_label(alt_books[pt])        # D6: median label, see book_label
                 r[f"{col}_captured_at"] = call_ts
+                # the opposite side of the same answer (owner-approved 2026-11-29): the median of the real
+                # Under prices beside the Over median, as odds_btts_no beside odds_btts - so an O1.5 / O3.5 tip
+                # carries its two-sided price. Written only with the Over it belongs to; nothing is back-filled.
+                ucol = col.replace("over", "under")
+                r[ucol] = float(statistics.median(un))
+                r[f"{ucol}_book"] = book_label(alt_ubooks[pt])
+                r[f"{ucol}_captured_at"] = call_ts
                 filled_alt[col] = filled_alt.get(col, 0) + 1
         out.append(r)
 
