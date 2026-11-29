@@ -185,10 +185,8 @@ def resolve_file(repo: str, rel: str) -> Path | None:
     elif time.time() - _MISSING.get((repo, rel), -1e9) < _REMOTE_TTL_SECONDS:
         return None                      # known missing: do not re-ask GitHub on every rerun
     try:
-        import urllib.request
-        req = urllib.request.Request(f"{base}/{rel}",
-                                     headers={"User-Agent": "wowza-dashboard"})
-        with urllib.request.urlopen(req, timeout=20) as r:
+        from dashboard_data import gh_read     # read token when configured (private repo); else anonymous
+        with gh_read.urlopen(f"{base}/{rel}", {"User-Agent": "wowza-dashboard"}, timeout=20) as r:
             if r.status != 200:
                 if not cached.exists():
                     _MISSING[(repo, rel)] = time.time()
@@ -229,10 +227,8 @@ def remote_listing(repo: str, rel_dir: str) -> list[str]:
         return list(hit[1])              # the contents API allows 60 anonymous calls an hour
     try:
         import json as _json
-        import urllib.request
-        req = urllib.request.Request(f"{base}/contents/{rel_dir}",
-                                     headers={"User-Agent": "wowza-dashboard"})
-        with urllib.request.urlopen(req, timeout=20) as r:
+        from dashboard_data import gh_read     # read token when configured (private repo); else anonymous
+        with gh_read.urlopen(f"{base}/contents/{rel_dir}", {"User-Agent": "wowza-dashboard"}, timeout=20) as r:
             names = sorted(e["name"] for e in _json.loads(r.read()))
         _LISTINGS[(repo, rel_dir)] = (time.time(), names)
         return names

@@ -58,6 +58,8 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from dashboard_data import gh_read as _GH   # read token for a private repo when configured; none = anonymous
+
 ROOT = Path(__file__).resolve().parents[1]
 DEPLOY = ROOT / "deploy"
 MANIFEST = DEPLOY / "dashboard_manifest.json"
@@ -136,10 +138,10 @@ def _write_atomic(path: Path, body: bytes) -> None:
 
 # ── network ───────────────────────────────────────────────────────────────────────────────────
 def _get(url: str, headers: dict | None = None, timeout: float = TIMEOUT_S):
-    """(status, body, headers). 304 and HTTP errors return their status, never raise."""
-    req = urllib.request.Request(url, headers={**UA, **(headers or {})})
+    """(status, body, headers). 304 and HTTP errors return their status, never raise. Sends the read token
+    when one is configured (a private repo needs it); a refused token is retried anonymously (gh_read)."""
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with _GH.urlopen(url, {**UA, **(headers or {})}, timeout=timeout) as r:
             return r.status, r.read(), dict(r.headers)
     except urllib.error.HTTPError as e:
         return e.code, b"", dict(e.headers or {})

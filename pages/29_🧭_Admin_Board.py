@@ -34,6 +34,7 @@ st.set_page_config(page_title="Wowza | Admin Board", page_icon="🧭", layout="w
 import dashboard_ui as ui  # noqa: E402
 from dashboard_data import admin_board as AB  # noqa: E402
 from dashboard_data import private_prices as PP  # noqa: E402
+from dashboard_data import gh_read as GH  # noqa: E402
 
 ui.page_header("Admin Board",
                "Bars of every league × market × side as they serve today, every league's TOP-3 with its stake "
@@ -74,9 +75,8 @@ def _record_body(slug: str, private: bool, ref: str, path: str) -> tuple[str | N
         except PP.StoreUnavailable as e:
             return None, f"private: {e}"
     url = f"https://raw.githubusercontent.com/{slug}/{ref}/{path}"
-    try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "wowza-dashboard-admin"}),
-                                    timeout=15) as r:
+    try:                                 # read token when configured (private repo); else anonymous (gh_read)
+        with GH.urlopen(url, {"User-Agent": "wowza-dashboard-admin"}, timeout=15) as r:
             return r.read().decode("utf-8"), ""
     except urllib.error.HTTPError as e:
         return None, f"HTTP {e.code}"
