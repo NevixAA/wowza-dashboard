@@ -538,9 +538,12 @@ def _results(player_ledger: pd.DataFrame) -> dict:
     return out
 
 
-def settle_picks(picks: pd.DataFrame, player_ledger: pd.DataFrame | None, now: pd.Timestamp
-                 ) -> tuple[pd.DataFrame, int]:
-    """Fill the grading columns of finished picks once; frozen columns are hashed before/after."""
+def settle_picks(picks: pd.DataFrame, player_ledger: pd.DataFrame | None, now: pd.Timestamp,
+                 actual=None) -> tuple[pd.DataFrame, int]:
+    """Fill the grading columns of finished picks once; frozen columns are hashed before/after.
+    actual (src.reschedule_void.ActualKickoffs): a pick whose API-Football fixture was played more than 48 h
+    away from the pick's kickoff is VOID (owner rule), whatever the player ledger holds."""
+    from src import reschedule_void as RV
     from src.research.first_sight import frozen_digest
     out = picks.copy().reindex(columns=PICK_COLS).fillna("")
     before = frozen_digest(out, PICK_FROZEN)
@@ -553,7 +556,8 @@ def settle_picks(picks: pd.DataFrame, player_ledger: pd.DataFrame | None, now: p
         ko = pd.to_datetime(r["kickoff_utc"], utc=True, errors="coerce")
         if pd.isna(ko) or now < ko + pd.Timedelta(minutes=SETTLE_DELAY_MIN):
             continue
-        result = res.get((_id(r["fixture_id"]), _id(r["player_id"]), str(r["market"])))
+        moved = actual is not None and RV.void_reason(r["kickoff_utc"], actual.get(r["fixture_id"]), now)
+        result = "VOID" if moved else res.get((_id(r["fixture_id"]), _id(r["player_id"]), str(r["market"])))
         if not result:
             continue
         odds = _num(r["odds"])
@@ -581,7 +585,9 @@ def settle(now=None, out_dir: Path | None = None, env: dict | None = None) -> di
     v = ps.verify()
     if v["ok"] is False:
         raise RuntimeError(f"props TOP-3 ledger TAMPERED ({v['reason']}) - not settling")
-    out, n = settle_picks(picks, LW._read(od / PLAYER_LEDGER_NAME), now)
+    from src import reschedule_void as RV
+    out, n = settle_picks(picks, LW._read(od / PLAYER_LEDGER_NAME), now,
+                          actual=RV.ActualKickoffs() if out_dir is None else None)  # tests: no live banks
     if n:
         p = od / PICKS_NAME
         tmp = p.with_suffix(".csv.tmp")

@@ -2731,6 +2731,14 @@ def load_all_matches(xlsx_path: Optional[Path] = None, force: bool = False) -> p
                 prev = pd.read_parquet(cache_p) if cache_p.exists() else None
                 merged = (pd.concat([prev, fresh], ignore_index=True)
                           if prev is not None else fresh)
+                # NO MOJIBAKE IN THE BANK (2026-11-29): a club name banked as UTF-8 bytes read as Latin-1
+                # ('PreuÃen MÃ¼nster', 68 Bundesliga 2 rows) is repaired BEFORE the newest-wins de-duplication,
+                # so a cached copy under the broken spelling and the re-download under the real one collapse to
+                # one row and the broken spelling can never be written back (fix_mojibake: exact round trip).
+                from src.integrity.duplicate_matches import fix_mojibake as _fix_moji
+                for _c in ("home_team", "away_team"):
+                    if _c in merged.columns:
+                        merged[_c] = merged[_c].map(_fix_moji)
                 # A re-download of the same fixture supersedes the cached copy (scores get
                 # corrected, odds columns get filled in later), so the NEWEST row wins.
                 merged = merged.drop_duplicates(

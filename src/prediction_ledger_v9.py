@@ -507,6 +507,8 @@ class PropsResults:
         g = pd.to_numeric(d["goals"], errors="coerce") if "goals" in d.columns else pd.Series(np.nan, index=d.index)
         d["target_goals3"] = (g >= 3).astype(float).where(g.notna())
         self.fixtures = set(d["fixture_id"].dropna().astype(int))
+        #: player rows per fixture: a sheet without two full XIs cannot prove that an absent player did not play
+        self.sheet_rows = {int(k): int(v) for k, v in d.dropna(subset=["fixture_id"]).groupby("fixture_id").size().items()}
         self.rows = {(int(a), int(b)): r for a, b, r in zip(d["fixture_id"], d["player_id"],
                                                             d.to_dict("records")) if pd.notna(a) and pd.notna(b)}
 
@@ -515,8 +517,34 @@ class PropsResults:
 #: VOID for that snapshot (the opinion was about a different match day).
 RESCHEDULE_VOID_H = 48
 
+#: A fixture's provider player sheet with fewer rows than two starting XIs is incomplete: a player missing from it
+#: is NOT proven to have missed the match (NO_RESULT, never VOID_DID_NOT_PLAY).
+FULL_SHEET_MIN = 22
+
 #: Model ids settled by src/side_models/ledger.py (match statistics), never by settle() below.
 SIDE_MODEL_IDS = ("v9_corners", "v9_cards")
+
+
+def af_refs(root: Path) -> dict:
+    """{fixture_ref: API-Football fixture id} for every v9 fixture: an 'af:' ref is its own id; an 'oa:' / 'nk:' ref
+    takes the id of the API-Football fixture src.fixture_identity groups it with (same league, same clubs, kickoff
+    dates at most one day apart). A group without an API-Football member, or with two (AF_ID_CONFLICT), maps to
+    nothing - its rows keep the old reschedule check only."""
+    from src import fixture_identity as FI
+    frames = []
+    for p in PL.partitions(root):
+        if PL.parse_partition(root, p)["repo"] != REPO:
+            continue
+        frames.append(pd.read_csv(p, usecols=FI.FIX_COLS + ["predicted_at"], dtype=str, keep_default_na=False)
+                      .sort_values("predicted_at", kind="mergesort").drop_duplicates("fixture_ref"))
+    if not frames:
+        return {}
+    ident = FI.resolve_identities(pd.concat(frames, ignore_index=True))
+    out = {}
+    for ref, can, note in zip(ident["fixture_ref"], ident["canonical_fixture_ref"], ident["identity_note"]):
+        if str(can).startswith("af:") and note != "AF_ID_CONFLICT":
+            out[str(ref)] = str(can)[3:]
+    return out
 
 
 def latest_kickoffs(root: Path) -> dict:
@@ -535,9 +563,15 @@ def latest_kickoffs(root: Path) -> dict:
 
 def outcome_fn(markets: dict | None = None, *, now: datetime | None = None,
                team: TeamResults | None = None, props: PropsResults | None = None,
-               latest_ko: dict | None = None):
+               latest_ko: dict | None = None, actual=None, af_of: dict | None = None):
+    """actual: src.reschedule_void.ActualKickoffs; af_of: af_refs(). With both, the owner's 48-hour rule is
+    decided on the API-Football fixture's ACTUAL kickoff against the snapshot's kickoff (2026-11-29: the
+    Nantes v Grenoble props of 2026-11-20, played 2026-11-23, settled because no later props snapshot
+    existed). Without an actual kickoff the old check (the writer's own latest snapshot) still applies."""
+    from src import reschedule_void as RV
     idx = PL.entry_index(markets)
     latest_ko = latest_ko or {}
+    af_of = af_of or {}
     now_ts = pd.Timestamp(now or _now())
     stamp = PL.iso(now_ts)
 
@@ -552,6 +586,14 @@ def outcome_fn(markets: dict | None = None, *, now: datetime | None = None,
         ko = PL.utc_ts(latest_ko.get(r.get("fixture_ref"))) or ko_snap
         if e is None:
             return {"outcome_status": "UNREGISTERED"}
+        ref = str(r.get("fixture_ref", ""))
+        afid = PL._s(r.get("fixture_id")) if ref.startswith("af:") else af_of.get(ref)
+        known = actual.get(afid) if (actual is not None and afid) else None
+        if known is not None:
+            why = RV.void_reason(r.get("kickoff_utc"), known, now_ts)
+            if why:
+                return {"outcome_status": "VOID_RESCHEDULED", "outcome_value": why,
+                        "result_source": known.source}
         if ko is not None and ko_snap is not None and                 abs((ko - ko_snap).total_seconds()) / 3600 > RESCHEDULE_VOID_H:
             return {"outcome_status": "VOID_RESCHEDULED",
                     "outcome_value": f"kickoff moved {PL.iso(ko_snap)} -> {PL.iso(ko)}"}
@@ -567,6 +609,13 @@ def outcome_fn(markets: dict | None = None, *, now: datetime | None = None,
             if int(fid) not in props.fixtures:
                 return pending_or_missing(ko, "fixture not in player_history yet")
             pr = props.rows.get((int(fid), int(pid)))
+            n_sheet = getattr(props, "sheet_rows", {}).get(int(fid))
+            if pr is None and n_sheet is not None and n_sheet < FULL_SHEET_MIN:
+                # 2026-11-29 (Ostersunds v Varbergs: 8 player rows from the provider, 84 props voided as "did not
+                # play"): an absent player of an INCOMPLETE sheet may have played - missing stays missing
+                return {"outcome_status": "NO_RESULT", "result_source": "player_history", "settled_at": stamp,
+                        "outcome_value": f"provider player sheet incomplete ({n_sheet} rows < {FULL_SHEET_MIN}): "
+                                         "did-not-play not proven"}
             mins = None if pr is None else pd.to_numeric(pd.Series([pr.get("minutes")]), errors="coerce").iloc[0]
             if pr is None or pd.isna(mins) or float(mins) <= 0:
                 return {"outcome_status": "VOID_DID_NOT_PLAY", "result_source": "player_history",
@@ -600,6 +649,7 @@ def settle(*, root: Path | None = None, settled_root: Path | None = None, now: d
            force: bool = False) -> dict:
     if not (force or PL.enabled()):
         return {"skipped": f"{PL.FLAG_ENV} is not 'true'"}
+    live = root is None or Path(root).resolve() == Path(PL.LEDGER_DIR).resolve()   # a test root: no live banks
     root = Path(root or PL.LEDGER_DIR)
     fids: set = set()
     for p in PL.partitions(root):
@@ -614,8 +664,10 @@ def settle(*, root: Path | None = None, settled_root: Path | None = None, now: d
                            if PL.parse_partition(root, p)["repo"] == REPO} - set(SIDE_MODEL_IDS)))
     if not models:
         return {"partitions": 0, "rows": 0, "written": 0, "settled": 0}
+    from src import reschedule_void as RV
     fn = outcome_fn(now=now, team=TeamResults(), props=PropsResults(fids) if fids else None,
-                    latest_ko=latest_kickoffs(root))
+                    latest_ko=latest_kickoffs(root), actual=RV.ActualKickoffs() if live else None,
+                    af_of=af_refs(root) if live else None)
     return PL.write_settled(fn, repo=REPO, root=root, settled_root=settled_root, models=models)
 
 

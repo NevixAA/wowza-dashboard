@@ -46,6 +46,10 @@ POST_KO = "bets_ledger_post_kickoff.csv"
 BAD_CLOSE = "clv_invalid_close.csv"
 PLAYER_DUP = "player_ledger_duplicates.csv"
 V91_DUP = "v91_shadow_duplicates.csv"
+#: R  RESCHEDULED > 48 H (2026-11-29): graded player rows whose stored API-Football fixture was played more than
+#:    48 h away from the row's match_date (src/reschedule_void; built by scripts/build_settlement_followups_1129.py).
+#:    The ledger keeps its grade; readers take result VOID, P/L 0 (owner rule) from this sidecar.
+PLAYER_RESCHEDULE = "player_ledger_reschedule_void.csv"
 
 BETS_KEY = ["generated_at", "match_date", "league", "home_team", "away_team", "side"]
 FIXTURE = ["match_date", "league", "home_team", "away_team"]
@@ -266,7 +270,18 @@ def apply_players(d: pd.DataFrame, out_dir=None) -> tuple[pd.DataFrame, list[dic
     dup = member(d, _read(PLAYER_DUP, out_dir), PLAYER_KEY + ["team"])
     d.loc[dup, "_excluded"] = True
     d.loc[dup, "_excluded_reason"] = "later copy of a logged player tip (first sight wins)"
-    return d, [{"sidecar": PLAYER_DUP, "effect": "duplicate player tips excluded", "rows_changed": int(dup.sum())}]
+    rs = member(d, _read(PLAYER_RESCHEDULE, out_dir), PLAYER_KEY + ["team"])
+    if rs.any():
+        for c in ("result", "pnl"):
+            if c not in d.columns:
+                d[c] = ""
+        d["result"] = d["result"].astype(object)
+        d["pnl"] = d["pnl"].astype(object)
+        d.loc[rs, "result"] = "VOID"
+        d.loc[rs, "pnl"] = 0.0
+    return d, [{"sidecar": PLAYER_DUP, "effect": "duplicate player tips excluded", "rows_changed": int(dup.sum())},
+               {"sidecar": PLAYER_RESCHEDULE, "effect": "VOID: played more than 48 h from the logged match date",
+                "rows_changed": int(rs.sum())}]
 
 
 def invalid_close_mask(d: pd.DataFrame, out_dir=None) -> pd.Series:

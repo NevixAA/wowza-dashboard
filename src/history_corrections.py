@@ -541,4 +541,35 @@ def serve_history(history: pd.DataFrame, tag: str = "history", source_col: str =
     if history is None or history.empty:
         return history
     out = apply_history_corrections(history, source_col=source_col, tag=tag)
-    return apply_date_corrections(out, source_col=source_col, tag=tag)
+    out = apply_date_corrections(out, source_col=source_col, tag=tag)
+    return repair_club_text(out, tag=tag)
+
+
+def repair_club_text(history: pd.DataFrame, tag: str = "history") -> pd.DataFrame:
+    """Club names banked as UTF-8 bytes read as Latin-1 ('PreuÃen MÃ¼nster', 68 Bundesliga 2 fd_history rows,
+    2026-11-29) served under the real text (src.integrity.duplicate_matches.fix_mojibake: exact round trip only),
+    as the loader already serves them (src.data_loader._repair_club_text). The bank is not rewritten here; the
+    provider ingestion (data_loader's fd cache write) repairs it on its next refresh. A repaired row that is then
+    the SAME stored match as another row (same league, date, clubs, full-time score) is served once. Every
+    repaired bank row: output/corrections/fd_history_mojibake_repair_2026-11-29.csv. Counts in
+    attrs['club_text_repair']."""
+    from src.integrity.duplicate_matches import fix_mojibake
+    if history is None or history.empty or not {"home_team", "away_team"} <= set(history.columns):
+        return history
+    attrs = dict(history.attrs)
+    new_h, new_a = history["home_team"].map(fix_mojibake), history["away_team"].map(fix_mojibake)
+    changed = (new_h.astype(str) != history["home_team"].astype(str)) |               (new_a.astype(str) != history["away_team"].astype(str))
+    if not changed.any():
+        return history
+    out = history.copy()
+    out["home_team"], out["away_team"] = new_h, new_a
+    key = [c for c in ("league", "date", "home_team", "away_team", "home_goals", "away_goals") if c in out.columns]
+    twin = changed & out.duplicated(key, keep=False) & ~history.duplicated(key, keep=False)
+    # of a repaired twin pair keep the row that was already spelled right
+    drop = twin & changed & out.assign(_c=changed.to_numpy()).sort_values("_c", kind="mergesort")         .duplicated(key, keep="first").reindex(out.index)
+    out = out[~drop]
+    out.attrs = attrs
+    out.attrs["club_text_repair"] = {"rows_repaired": int(changed.sum()), "twins_served_once": int(drop.sum())}
+    log.info("[%s] %d club name(s) served repaired (mojibake), %d repaired twin(s) served once",
+             tag, int(changed.sum()), int(drop.sum()))
+    return out
