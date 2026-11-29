@@ -509,13 +509,21 @@ def _pro_file(rel: str, legacy=("../pro", "../wowzaV9-Pro", "../v10")):
                              f"[daily_pack] Pro {rel}")
 
 
+#: the album section each Pro file feeds (the caption names exactly the sections that are missing)
+PRO_SECTION = {"output/paper_1x2.csv": "1X2", "output/bet_builder_daily.csv": "Bet Builder",
+               "output/tip_scoreboard.json": "Pro scoreboard", "output/studies/top_picks_weekly.csv": "weekly top picks"}
+
+
 def pro_unavailable_line() -> str:
-    """Caption line while a Pro section cannot be read: its sections are missing, not empty."""
+    """Caption line while a Pro section cannot be read: its sections are missing, not empty. With the server copy
+    (PRO_SOURCE=exec) each file is judged on its own, so only the sections the server does not publish as current
+    are named (owner 2026-11-29: the daily-pack Pro sections are produced on the server again; weekly top picks stays
+    withheld - it runs a backtest)."""
     from src import pro_source
     if pro_source.source() == "exec":
-        miss = [r for r, lim in PRO_MAX_AGE_H.items() if not pro_source.exec_status(r, lim)[0]]
-        return "" if not miss else ("\nPro sections (1X2, Bet Builder, Pro scoreboard, weekly top picks) "
-                                    "unavailable - not current on the Pro server.")
+        miss = [PRO_SECTION[r] for r, lim in PRO_MAX_AGE_H.items() if not pro_source.exec_status(r, lim)[0]]
+        return "" if not miss else (f"\nPro sections ({', '.join(miss)}) unavailable - not current on the Pro "
+                                    "server.")
     return "" if pro_source.available() else ("\nPro sections (1X2, Bet Builder, Pro scoreboard, weekly top picks) "
                                               "unavailable - source blocked.")
 
