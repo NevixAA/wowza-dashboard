@@ -11,6 +11,7 @@ __pycache__/
 .streamlit/secrets.toml
 
 # whole data directories (no code file lives in them)
+/docs/
 /models/
 /output/
 /reports/

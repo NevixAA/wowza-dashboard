@@ -163,6 +163,7 @@ PAGES = [
     ("pages/29_🧭_Admin_Board.py",       "Admin Board",       "🧭", "admin"),   # owner 2026-11-22: bars, TOP-3, research tracker
     ("pages/31_🚚_Migration.py",         "Migration",         "🚚", "admin"),   # owner 2026-11-29: Plan B steps + server jobs
     ("pages/32_📐_Bars_Rules.py",        "Bars & rules",      "📐", "admin"),   # owner 2026-11-29: bars in force + rules
+    ("pages/33_🗂️_Research_Pro.py",      "Research & Pro outputs", "🗂️", "admin"),   # owner 2026-11-29: Pro server outputs, research
     ("pages/account.py",                "Account",           "👤", "free"),
 ]
 
@@ -178,7 +179,7 @@ NAV = {
                      "pages/12_💼_Portfolio.py",
                      "pages/16_💰_Bankroll.py", "pages/5_🎯_Success_Rates.py"],
     "Tools":        ["pages/13_⚽_Fantasy.py", "pages/11_👤_Player_Props.py", "pages/14_🧩_Bet_Builder.py"],
-    "Research Lab": ["pages/18_🔧_League_Research.py", "pages/23_🎲_Specials.py", "pages/20_🧪_Model_Lab.py",
+    "Research Lab": ["pages/33_🗂️_Research_Pro.py", "pages/18_🔧_League_Research.py", "pages/23_🎲_Specials.py", "pages/20_🧪_Model_Lab.py",
                      "pages/9_🎓_Model_Performance.py",
                      "pages/21_📡_Market_Intelligence.py", "pages/7_🔬_Pro.py",
                      "pages/8_🛰️_V11_Market.py", "pages/15_🔭_League_Scout.py", "pages/10_🤖_Agent_Analysis.py"],
