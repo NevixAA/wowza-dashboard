@@ -19,9 +19,14 @@ __pycache__/
 /config/bankroll_policy.json
 /config/league_market_regimes.json
 /config/model_release_registry.json
+/config/p11_bars_tiers_protocol_v3.json
+/config/p11_bars_tiers_protocol_v3_addendum_d1.json
+/config/p11_bars_tiers_protocol_v3_addendum_median.json
+/config/p11_bars_tiers_protocol_v3_addendum_median_a.json
 /config/plan_b_steps.json
 /config/price_store_paths.json
 /config/promotion_gate.json
+/config/props_top3.json
 /config/research_lock_snapshot.json
 /config/research_tracker.json
 /config/threshold_applied.json
