@@ -11,8 +11,8 @@ THE FOUR CHECKS (one reason per tip, the first that fails, in this order):
                     clubs proven (API-Football team ids from output/af_history.parquet, club-name rule of
                     src/fixture_identity), the AF kickoff date within the +-1 day window of src/fixture_identity, AF
                     status not postponed / cancelled / abandoned. The AF kickoff is AUTHORITATIVE. Sources:
-                    output/collect/upcoming_fixtures.parquet (NS / TBD) and output/strength/competition_fixtures.parquet
-                    (played). An OddsAPI-only event with no AF fixture is blocked (NO_AF_FIXTURE).
+                    output/collect/upcoming_fixtures.parquet (NS / TBD), output/strength/competition_fixtures.parquet
+                    (played) and output/prematch/fixtures/*/*.parquet (provider list snapshots: in-play gap). An OddsAPI-only event with no AF fixture is blocked (NO_AF_FIXTURE).
   2. NO DUPLICATES  one canonical match (its AF fixture id) carries at most ONE tip per market x side across all
                     slots, tiers, weeks and senders; and only ONE provider event per canonical match - the event whose
                     kickoff is closest to the AF kickoff - may feed tips (a stale / rescheduled event id is dropped,
@@ -194,6 +194,19 @@ class AFIndex:
             for side in ("home", "away"):
                 names.append(pd.DataFrame({"league": c["league"].astype(str), "name": c[f"{side}_name"].astype(str),
                                            "team_id": c[f"{side}_id"]}))
+        # Provider fixture-list snapshots (server prematch capture, API-Football /fixtures by date). A match that
+        # has kicked off has left upcoming_fixtures and is not yet in competition_fixtures; without this source a
+        # real in-play / just-finished AF fixture read as NO_AF_FIXTURE (2026-11-29, 3 props picks). Lowest
+        # priority: the latest capture per id, used only for ids the two sources above do not carry.
+        snaps = sorted((root / "output" / "prematch" / "fixtures").glob("*/*.parquet"))
+        if snaps:
+            cols = ["captured_at_utc", "fixture_id", "league_id", "kickoff_utc", "status_short", "home_id", "away_id"]
+            ps = pd.concat([pd.read_parquet(f, columns=cols) for f in snaps], ignore_index=True)
+            ps = ps.dropna(subset=["fixture_id"]).sort_values("captured_at_utc").drop_duplicates("fixture_id", keep="last")
+            parts.append(pd.DataFrame({"fixture_id": ps["fixture_id"], "league_id": ps["league_id"],
+                                       "kickoff": pd.to_datetime(ps["kickoff_utc"], utc=True, errors="coerce"),
+                                       "status": ps["status_short"].astype(str), "home_id": ps["home_id"],
+                                       "away_id": ps["away_id"]}))
         ah = root / "output" / "af_history.parquet"
         if ah.exists():
             h = pd.read_parquet(ah, columns=["league", "home_team", "home_team_id", "away_team", "away_team_id"])
