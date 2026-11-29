@@ -1,8 +1,8 @@
 {
- "built_at_utc": "2026-11-29T15:42:16Z",
- "v9_commit_of_manifest": "0daa6679524be4c77b04e978af14cbd4edaea24f",
- "v9_head_at_build": "2ec7b20ee7fcf33581ab1eaf2a936e9183365800",
- "dashboard_build_id": "dc0e9a10c11a5a6b",
+ "built_at_utc": "2026-11-29T16:22:52Z",
+ "v9_commit_of_manifest": "94ec13a2b266ff874670f737c310f9e98f9092c4",
+ "v9_head_at_build": "2e26479886bb4d16c2c715f5e4a146cb2101acb0",
+ "dashboard_build_id": "09409752e566d4ce",
  "schema_version": 1,
  "code_files": 226,
  "data_files_mirrored": 143
