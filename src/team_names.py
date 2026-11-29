@@ -86,6 +86,23 @@ _ALIASES = {
     "la galaxy": "los angeles galaxy",
     "shandong luneng taishan fc": "shandong taishan",
     "henan fc": "henan songshan longmen",
+    # Owner 2026-11-29 ("Club names: Yes, verify then merge"): one club under two spellings in its league's banks,
+    # PROVEN by matching results - the history row (fd_history / af_history) and the API-Football provider fixture
+    # sit on the same league + date with the same opponent, side and full-time score, and each spelling is forced
+    # onto exactly ONE provider club (zero conflicts). Counts = football-data rows matched to the provider spelling.
+    # Resolution stays league-scoped (resolve() only ever sees one league's pool); old spellings stay as aliases.
+    "jef united chiba": "chiba",                # Japan J-League: fd 'Chiba' -> provider 'JEF United Chiba' 15/15
+    "mito hollyhock": "mito",                   # Japan J-League: fd 'Mito' -> provider 'Mito Hollyhock' 15/15
+    "oxford utd": "oxford",                     # League One: fd 'Oxford Utd' -> 'Oxford United' 1/1 ('Oxford' 60/60)
+    # China Super League renames (API-Football keeps the former name; config/af_history_proven_aliases.json):
+    "chengdu better city": "chengdu rongcheng",         # fd 'Chengdu Rongcheng' -> provider 74, no conflict
+    "henan jianye": "henan songshan longmen",           # 75
+    "shenyang urban": "liaoning tieren",                # 16
+    "meizhou kejia": "meizhou hakka",                   # 58
+    "qingdao jonoon": "qingdao hainiu",                 # 62
+    "qingdao youth island": "qingdao west coast",       # 48
+    "shandong luneng": "shandong taishan",              # 76
+    "tianjin teda": "tianjin jinmen tiger",             # 73
     # Data Truth audit 2026-11-01 (finding 6): each club has ONE spelling in its league's history
     # (checked on fd_history + af_history since 2024), so these only add data - the clubs had no
     # form at all and every fixture of theirs was AVOID as blind. Clubs whose history holds TWO
