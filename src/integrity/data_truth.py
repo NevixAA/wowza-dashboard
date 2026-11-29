@@ -1540,13 +1540,14 @@ GATED = tuple(GATED) + ("Data truth 17",)
 
 
 # ── 18 TIP TRUTH (owner 2026-11-24 "no duplicates, no unreal data, not unreal markets") ──────────────────────────
-TIP_TRUTH_RULE = ("Data truth 18: tip truth - while src/tip_truth.FULL_GATE is off only rule 2 is judged (no "
-                  "canonical match carries two picks on one market x side, no stale provider event id); with it on, "
-                  "every frozen TOP-3 / props TOP-3 pick resolves to ONE real "
-                  "API-Football fixture, carries a real named-book two-sided price captured before its issue and a "
-                  "real approved market, and no canonical match carries two picks on one market x side "
-                  "(src/tip_truth). A pick failing any of these is RED unless a correction sits beside it in "
-                  "output/corrections/tip_truth_corrections.csv (nothing is deleted)")
+TIP_TRUTH_RULE = ("Data truth 18: tip truth - the full gate (src/tip_truth.FULL_GATE, owner 2026-11-29 \"(b) Full, old "
+                  "picks exempt\"): every frozen TOP-3 / props TOP-3 pick resolves to ONE real API-Football fixture, "
+                  "carries a real named-book two-sided price captured before its issue, the book quoted that market, "
+                  "and no canonical match carries two picks on one market x side. Exempt exactly as in production: a "
+                  "pick first seen before 2026-11-23 with no entry_bookmaker skips the named-book checks "
+                  "(tip_truth.book_exempt); props skip only the two-sided check (owner 2026-11-29 \"Exempt props + fix "
+                  "data\"). With FULL_GATE off only rule 2 is judged. A failing pick is RED unless a correction sits "
+                  "beside it in output/corrections/tip_truth_corrections.csv (nothing is deleted)")
 
 
 def tip_truth() -> dict:

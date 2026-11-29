@@ -20,6 +20,9 @@ THE FOUR CHECKS (one reason per tip, the first that fails, in this order):
   3. REAL PRICE     a captured bet-time price (odds > 1) from a NAMED bookmaker (any book: owner 2026-11-28, "a real
                     captured named-book price"), two-sided (the other
                     side's price was captured with it), with a capture time strictly before the send / freeze time.
+                    Owner 2026-11-29: a candidate first seen before 2026-11-23 (entry-book capture start) with no
+                    entry_bookmaker is exempt from the named-book checks (book_exempt); props are exempt from the
+                    two-sided check only (PROPS_ONE_SIDED_EXEMPT).
                     A cross-book MEDIAN of real captured quotes is accepted when it names at least MEDIAN_MIN_BOOKS (2)
                     books (today's engine basis; PR #104's O/U 2.5 median of 3+ books passes too); a median naming fewer
                     is blocked (MEDIAN_ONLY_PRICE). No price without a book and a capture time is ever accepted -
@@ -110,6 +113,27 @@ def median_books(label) -> list[str] | None:
         return None
     _, _, rest = s.partition(":")
     return sorted({book_key(b) for b in rest.split(";") if book_key(b)})
+
+
+#: entry-book capture (entry_bookmaker / entry_captured_at) started 2026-11-23. Owner 2026-11-29 ("(b) Full, old picks
+#: exempt (Recommended)"): a candidate first seen BEFORE this instant that carries no entry_bookmaker is never
+#: back-filled, so the named-book checks (NO_NAMED_BOOK and the book-based checks that hang on it: capture time /
+#: captured after send, MARKET_NOT_OFFERED_BY_BOOK) do not block it. Everything else still blocks it: no AF fixture,
+#: duplicates / stale event ids, no price, one-sided price. Any row carrying a named book is judged in full.
+BOOK_CAPTURE_START = pd.Timestamp("2026-11-23", tz="UTC")
+
+
+#: owner 2026-11-29 "Exempt props + fix data (Recommended)": props are not blocked as ONE_SIDED (see _two_sided).
+PROPS_ONE_SIDED_EXEMPT = True
+
+
+def book_exempt(r: dict) -> bool:
+    """True when the row predates entry-book capture (first_seen_at < BOOK_CAPTURE_START) and has no entry_bookmaker."""
+    raw = str(r.get("entry_bookmaker") or "").strip()
+    if raw and raw.lower() != "nan":
+        return False
+    first = pd.to_datetime(r.get("first_seen_at"), utc=True, errors="coerce")
+    return isinstance(first, pd.Timestamp) and pd.notna(first) and first < BOOK_CAPTURE_START
 
 
 def _f(v) -> float:
@@ -258,7 +282,7 @@ class Snapshots:
     """First capture time of (book, league, match, market, side) in the team snapshots, and of (book, player_id,
     market, match_date) in the props quote history. Prices are never read."""
 
-    def __init__(self, team: pd.DataFrame | None, props: pd.DataFrame | None):
+    def __init__(self, team: pd.DataFrame | None, props: pd.DataFrame | None, quotes: pd.DataFrame | None = None):
         self.team: dict = {}
         if team is not None and len(team):
             t = team.copy()
@@ -274,6 +298,21 @@ class Snapshots:
             p["ts"] = pd.to_datetime(p["snapshot_ts"], utc=True, errors="coerce")
             for k, g in p.groupby([p["bookmaker"].map(book_key), p["player_id"].astype(str), p["market"].astype(str)]):
                 self.props[k] = list(zip(pd.to_datetime(g["match_date"], errors="coerce"), g["ts"]))
+        # player_id -> the quoted (normalised) player names the props history itself attached to that id: the bridge
+        # to the per-book quote log, which names players only (never guessed: no id in the history -> no bridge)
+        self.pid_names: dict = {}
+        if props is not None and len(props) and "player" in props.columns:
+            for pid, n in zip(props["player_id"].astype(str).str.split(".").str[0], props["player"].astype(str)):
+                if n and n.lower() != "nan":
+                    self.pid_names.setdefault(pid, set()).add(n)
+        # output/prop_quotes/<day>.csv: every per-book over/yes quote (OddsAPI + API-Football) with its book. The
+        # props history drops the book of OddsAPI quotes, so without this only API-Football Bet365 could be matched.
+        self.quotes: dict = {}
+        if quotes is not None and len(quotes):
+            q = quotes[quotes["side"].astype(str).str.lower().isin(("over", "yes"))].copy()
+            q["ts"] = pd.to_datetime(q["snapshot_ts"], utc=True, errors="coerce")
+            for k, g in q.groupby([q["bookmaker"].map(book_key), q["player"].astype(str), q["market"].astype(str)]):
+                self.quotes[k] = list(zip(pd.to_datetime(g["match_date"], errors="coerce"), g["ts"]))
 
     @classmethod
     def load(cls, out_dir: Path | None = None) -> "Snapshots":
@@ -291,8 +330,16 @@ class Snapshots:
         pp = od / "player_prop_odds_history.csv"
         if pp.exists():
             props = pd.read_csv(pp, usecols=lambda c: c in ("snapshot_ts", "match_date", "market", "bookmaker",
-                                                            "player_id"), dtype=str).dropna(subset=["player_id"])
-        return cls(team, props)
+                                                            "player_id", "player"), dtype=str).dropna(subset=["player_id"])
+        qf = []
+        for p in sorted((od / "prop_quotes").glob("*.csv")):
+            try:
+                qf.append(pd.read_csv(p, usecols=lambda c: c in ("snapshot_ts", "match_date", "player", "market",
+                                                                 "side", "bookmaker"), dtype=str))
+            except (ValueError, OSError) as e:
+                log.warning(f"[tip_truth] prop quote file {p.name} unreadable ({type(e).__name__})")
+        quotes = pd.concat(qf, ignore_index=True) if qf else None
+        return cls(team, props, quotes)
 
     def team_offered(self, book: str, league: str, home: str, away: str, market: str, side: str,
                      match_date, by: pd.Timestamp) -> bool:
@@ -306,7 +353,10 @@ class Snapshots:
     def prop_offered(self, book: str, player_id: str, market: str, match_date, by: pd.Timestamp) -> bool:
         d = pd.to_datetime(str(match_date)[:10], errors="coerce")
         pid = str(player_id).split(".")[0]
-        for sd, ts in self.props.get((book, pid, str(market)), []):
+        seen = list(self.props.get((book, pid, str(market)), []))
+        for name in self.pid_names.get(pid, ()):
+            seen += self.quotes.get((book, name, str(market)), [])
+        for sd, ts in seen:
             if pd.notna(ts) and ts <= by and (pd.isna(d) or pd.isna(sd) or abs((sd - d).days) <= DAY_WINDOW):
                 return True
         return False
@@ -337,7 +387,10 @@ class TipTruth:
             return NO_PRICE
         raw = str(r.get("entry_bookmaker") or "").strip()
         if not raw or raw.lower() == "nan":
-            return NO_BOOK
+            if not book_exempt(r):
+                return NO_BOOK
+            # old pick (owner 2026-11-29): no book / capture-time checks; the two-sided check still applies
+            return ONE_SIDED if not self._two_sided(r, kind) else ""
         books = median_books(raw)
         if books is not None:
             # the cross-book MEDIAN basis (coordinator 2026-11-24): today's engine median (2+ named books) and
@@ -352,15 +405,22 @@ class TipTruth:
             return NO_CAPTURE
         if not cap < _ts(now):
             return CAPTURED_LATE
-        if kind == "props":
-            if str(r.get("fair_basis") or "") != "two_sided_devig":
-                return ONE_SIDED
-        elif not _f(r.get("opposite_side_odds")) > 1.0:
-            return ONE_SIDED
-        return ""
+        return "" if self._two_sided(r, kind) else ONE_SIDED
 
-    def market(self, r: dict, kind: str = "team") -> str:
+    @staticmethod
+    def _two_sided(r: dict, kind: str) -> bool:
+        if kind == "props":
+            # owner 2026-11-29 "Exempt props + fix data (Recommended)": props TOP-3 is exempt from ONE_SIDED only -
+            # an assumed_overround fair basis is allowed until the opposite (Under / No) side of props quotes is
+            # captured and devigged two-sided (queued data fix). Every other rule still applies to props, and props
+            # keep the "No stake: props not proven" label.
+            return PROPS_ONE_SIDED_EXEMPT or str(r.get("fair_basis") or "") == "two_sided_devig"
+        return _f(r.get("opposite_side_odds")) > 1.0
+
+    def market(self, r: dict, kind: str = "team", now=None) -> str:
         # owner 2026-11-28: no approved-bar test here - a no-bar pick is shown with "No stake: no approved bar"
+        if book_exempt(r):          # owner 2026-11-29: an old pick with no named book has no book to check
+            return ""
         book = book_key(r.get("entry_bookmaker"))
         by = _ts(r.get("entry_captured_at"))
         med = median_books(r.get("entry_bookmaker"))
@@ -370,7 +430,14 @@ class TipTruth:
                                             r.get("market"), r.get("side"), r.get("match_date"), by) for b in med)
             return "" if n >= MEDIAN_MIN_BOOKS else NOT_OFFERED
         if kind == "props":
-            hit = self.snaps.prop_offered(book, r.get("player_id"), r.get("market"), r.get("match_date"), by)
+            # props: the quote log rows are written when the provider answer is stored, minutes after the answer's
+            # fetch time (= entry_captured_at), so the book must have quoted it in a snapshot at or before the
+            # FREEZE / SEND time (rule 3 already holds the capture before it). A "tie:A;B" price: any named book.
+            pby = _ts(now) if pd.notna(_ts(now)) else by
+            raw = str(r.get("entry_bookmaker") or "").strip()
+            books = [book_key(b) for b in (raw[4:].split(";") if raw.lower().startswith("tie:") else [raw])]
+            hit = any(self.snaps.prop_offered(b, r.get("player_id"), r.get("market"), r.get("match_date"), pby)
+                      for b in books if b)
         else:
             hit = self.snaps.team_offered(book, r.get("league"), r.get("home_team"), r.get("away_team"),
                                           r.get("market"), r.get("side"), r.get("match_date"), by)
@@ -382,7 +449,7 @@ class TipTruth:
         info = self.fixture(r, kind)
         if info["reason"]:
             return info["reason"], info
-        why = self.price(r, now, kind) or self.market(r, kind)
+        why = self.price(r, now, kind) or self.market(r, kind, now)
         return why, info
 
     def gate(self, df: pd.DataFrame, now, kind: str = "team", prior: set | None = None,
@@ -453,13 +520,10 @@ def log_blocks(d: pd.DataFrame, who: str) -> None:
 _factory = None
 
 
-#: WHICH GATE PRODUCTION RUNS. 2026-11-29 (coordinator, owner away until ~noon Israel time): the full fail-closed gate
-#: (rules 1, 3, 4) would cut this weekend's TOP-3 from 62 to 25 tips (11 -> 3 staked), mostly through metadata and
-#: collector gaps (pre-2026-11-23 candidates without entry_bookmaker, AF play-off fixtures not collected yet). That
-#: cut is the owner's decision, so production runs RULE 2 ONLY (DedupeOnly: no duplicates of a canonical match, stale
-#: provider event ids dropped) - the bug the owner hit (Rosario Central v Barracas Central, W48). FULL_GATE = True
-#: switches the full gate on once the owner decides.
-FULL_GATE = False
+#: WHICH GATE PRODUCTION RUNS. 2026-11-29 morning (coordinator, owner away) production ran RULE 2 ONLY (DedupeOnly).
+#: Owner 2026-11-29 decision "(b) Full, old picks exempt (Recommended)": the FULL fail-closed gate (rules 1-4) serves,
+#: with the named-book checks waived only for candidates first seen before entry-book capture (book_exempt).
+FULL_GATE = True
 
 
 def _fi_key(league, home, away, day) -> str:
@@ -609,7 +673,7 @@ def scan(root: Path | None = None, out_dir: Path | None = None) -> pd.DataFrame:
         recs = g.to_dict("records")
         g["fixture_reason"] = [t.fixture(r, kind)["reason"] for r in recs]
         g["price_reason"] = [t.price(r, r["issued_at"], kind) for r in recs]
-        g["market_reason"] = [t.market(r, kind) for r in recs]
+        g["market_reason"] = [t.market(r, kind, r["issued_at"]) for r in recs]
         g["ledger"] = name
         g["selection"] = g["side"] if kind == "team" else g.get("player_name", g["player_id"])
         out.append(g)
