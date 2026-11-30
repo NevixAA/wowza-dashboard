@@ -534,7 +534,11 @@ def score(b: pd.DataFrame, seed: int = 0) -> dict:
     c = b[b["odds_c"].notna() & (b["odds_c"] > 1)]
     clv = (c["odds"] / c["odds_c"] - 1.0) if len(c) else pd.Series(dtype=float)
     p = LB.one_sided_p(pnl, days, seed=seed)
-    return {"bets": int(len(b)), "roi": round(m, 4), "matchdays": int(len(np.unique(days))),
+    # won / lost (owner 2026-11-30: "of course" - show wins beside bets and ROI). A pick that returned stake
+    # (pnl == 0, void / push) is neither.
+    won = int(b["won"].astype(bool).sum()) if "won" in b.columns else int((pnl > 0).sum())
+    return {"bets": int(len(b)), "won": won, "lost": int((pnl < 0).sum()), "roi": round(m, 4),
+            "matchdays": int(len(np.unique(days))),
             "ci95": [round(float(min(cands_lo)), 4) if cands_lo else None,
                      round(float(max(cands_hi)), 4) if cands_hi else None],
             "p_one_sided": None if not np.isfinite(p) else round(float(p), 4),

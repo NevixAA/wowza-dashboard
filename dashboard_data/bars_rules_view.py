@@ -145,6 +145,8 @@ def bars_table(bars: pd.DataFrame, idx: dict[str, dict], live: pd.DataFrame) -> 
         "Protocol": [appr(p, "protocol") for p in d["Proposal"]],
         "WF bets": [num(v, "{:.0f}") for v in d["WF bets"]], "WF ROI %": [num(v, "{:+.1f}") for v in d["WF ROI %"]],
         "Study bets": [num(v, "{:.0f}") for v in d["Study bets"]],
+        # recorded by src/bars_opt/study.score since 2026-11-30; studies before that kept no win count ('–')
+        "Study won": [num(v, "{:.0f}") for v in (d["Study won"] if "Study won" in d.columns else [None] * len(d))],
         "Study ROI %": [num(v, "{:+.1f}") for v in d["Study ROI %"]], "Study ROI 95% CI": d["ROI 95% CI"].map(_s),
         "Study CLV %": [num(v, "{:+.2f}") for v in d["CLV %"]],
         "Live picks": [num(v, "{:.0f}") for v in d["Live picks"]],

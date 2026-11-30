@@ -53,7 +53,7 @@ MARKET_SIDES = [
 NO_BAR, NOT_APPLIED, OFF = "NO BAR", "NOT APPLIED", "OFF"
 STATUS_ORDER = ["PROVEN", "PROMISING", "UNPROVEN", OFF, NOT_APPLIED, NO_BAR]
 BARS_COLUMNS = ["Track", "League", "Market", "Side", "Status", "Bar %", "Measure", "Odds range", "Mode",
-                "WF bets", "WF ROI %", "Study bets", "Study ROI %", "ROI 95% CI", "CLV %", "Proposal", "Why no bar"]
+                "WF bets", "WF ROI %", "Study bets", "Study won", "Study ROI %", "ROI 95% CI", "CLV %", "Proposal", "Why no bar"]
 
 
 def _read_json(p: Path) -> dict | None:
@@ -161,7 +161,7 @@ def bars_frame(inp: dict) -> pd.DataFrame:
             lp = (std if key == "ou25" else (side.get(key) or {})).get(league)
             row = {"Track": TRACK_LABEL[track], "League": league, "Market": mlabel, "Side": slabel,
                    "Status": NO_BAR, "Bar %": None, "Measure": None, "Odds range": None, "Mode": None,
-                   "WF bets": None, "WF ROI %": None, "Study bets": None, "Study ROI %": None, "ROI 95% CI": None,
+                   "WF bets": None, "WF ROI %": None, "Study bets": None, "Study won": None, "Study ROI %": None, "ROI 95% CI": None,
                    "CLV %": None, "Proposal": None, "Why no bar": None}
             entry = f"{key}|{league}"
             if cside is None:
@@ -178,7 +178,7 @@ def bars_frame(inp: dict) -> pd.DataFrame:
                             "Bar %": _pct(cell.get("valuable_th")), "Measure": cell.get("measure"),
                             "Odds range": _odds_range(cell.get("odds_min"), cell.get("odds_max")),
                             "Mode": cell.get("mode"), "WF bets": cell.get("wf_bets"), "WF ROI %": _pct(cell.get("wf_roi")),
-                            "Study bets": sf.get("bets"), "Study ROI %": _pct(sf.get("roi")), "ROI 95% CI": _ci(sf.get("ci95")),
+                            "Study bets": sf.get("bets"), "Study won": sf.get("won"), "Study ROI %": _pct(sf.get("roi")), "ROI 95% CI": _ci(sf.get("ci95")),
                             "CLV %": _pct(sf.get("clv"), 2), "Proposal": prop.get(entry)})
             else:
                 why = re.sub(r"^NO_LEAGUE_BAR:\s*", "", str(why or ""))
@@ -189,7 +189,7 @@ def bars_frame(inp: dict) -> pd.DataFrame:
                 row["Why no bar"] = why or "no owner-applied bar"
             rows.append(row)
     d = pd.DataFrame(rows, columns=BARS_COLUMNS)
-    for c in ("WF bets", "Study bets"):
+    for c in ("WF bets", "Study bets", "Study won"):
         d[c] = pd.to_numeric(d[c], errors="coerce").astype("Int64")
     return d
 
