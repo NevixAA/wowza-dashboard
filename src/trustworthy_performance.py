@@ -281,6 +281,8 @@ def frames(out_dir, cfg: dict) -> tuple[dict, list[dict]]:
         d = _read(out_dir, name)
         if d is None or d.empty:
             continue
+        if name == "ht_ledger.csv":                  # 2026-11-30: first rows of the source-bug tips read as live
+            d = CC.ht_repair_source(d, out_dir)
         if "source" in d.columns:
             d = d[d["source"].astype(str).str.strip().str.lower() == "live"]
         d = d.copy()

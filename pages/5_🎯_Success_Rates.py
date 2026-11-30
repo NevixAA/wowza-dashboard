@@ -102,7 +102,8 @@ def _load() -> pd.DataFrame:
         oc = next((c for c in ("odds", "entry_odds", "market_odds") if c in d.columns), None)
         d["_odds"] = pd.to_numeric(d[oc], errors="coerce") if oc else np.nan
         if path == "ht_ledger.csv":   # unpriced HT bets settled at the model's own fair odds: no P/L
-            from src.clv_corrections import ht_priced_mask
+            from src.clv_corrections import ht_priced_mask, ht_repair_source
+            d = ht_repair_source(d)   # 2026-11-30: first rows of the source-bug tips read as live
             d["_odds"] = d["_odds"].where(ht_priced_mask(d))
         d["_source"] = label
         d["_ledger"] = path

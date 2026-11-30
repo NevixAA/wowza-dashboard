@@ -770,12 +770,18 @@ def append_ht_tips(preds_df: pd.DataFrame, source: str = "live") -> None:
     if preds_df.empty:
         return
     existing = pd.read_csv(HT_LEDGER_FILE) if HT_LEDGER_FILE.exists() else pd.DataFrame(columns=HT_LEDGER_COLS)
-    seen = {(str(r["match_date"])[:10], str(r["home_team"]), str(r["away_team"]),
-             str(r["market"]), str(r["source"])) for _, r in existing.iterrows()} if not existing.empty else set()
+    # A row whose `source` holds a function repr (writer bug 2026-11-23..30, src/clv_corrections
+    # HT_SOURCE_SIDECAR) is the same live tip: normalised here so it is never logged again.
+    seen = {(str(r["match_date"])[:10], str(r["home_team"]), str(r["away_team"]), str(r["market"]),
+             "live" if str(r["source"]).startswith("<function") else str(r["source"]))
+            for _, r in existing.iterrows()} if not existing.empty else set()
     now = datetime.utcnow().strftime("%Y-%m-%d %H:%M")
     price = _ht_price_lookup()
-    # D6: the source (book, snapshot_ts) of the price used; read only when a price lookup exists
-    source = _ht_price_lookup(with_source=True) if price else None
+    # D6: the (book, snapshot_ts) of the price used; read only when a price lookup exists.
+    # Named price_src, never `source`: until 2026-11-30 this function object was written into the
+    # row's `source` column, which broke the dedupe key below (a new row every predict run).
+    price_src = _ht_price_lookup(with_source=True) if price else None
+    source = "live"
     new_rows = []
     for _, row in preds_df.iterrows():
         try:
@@ -808,8 +814,8 @@ def append_ht_tips(preds_df: pd.DataFrame, source: str = "live") -> None:
         lg = str(row.get("league", ""))
         mkt_odds = price(md, lg, home, away, market) if price else None
         ent_book, ent_ts = "", ""
-        if mkt_odds and source:
-            _o, _b, _t = source(md, lg, home, away, market)
+        if mkt_odds and price_src:
+            _o, _b, _t = price_src(md, lg, home, away, market)
             if _o == mkt_odds:                       # the book/time describe THIS price, never another
                 ent_book, ent_ts = _b, _t
         edge = (prob - 1.0 / mkt_odds) if mkt_odds else None

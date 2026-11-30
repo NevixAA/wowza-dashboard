@@ -232,6 +232,50 @@ def ht_priced_mask(ht: pd.DataFrame, out_dir=None) -> pd.Series:
     return px.notna() & ~_member(ht, listed, HT_KEY)
 
 
+# ── HT source repair (writer bug 2026-11-23..30) ─────────────────────────────────────────────────
+#: src/ledger.log_ht_tips wrote its price-lookup FUNCTION into `source` ("<function _ht_price_lookup...>"),
+#: which also broke its dedupe key: one new row per predict run for the same tip. Every reader keeps
+#: source == "live" only, so the FIRST row of each such tip (natural key below) was lost and the
+#: repeats were (correctly) ignored. The sidecar lists every such row with its action; the ledger
+#: keeps its stored value (owner: corrections beside originals, nothing deleted).
+HT_SOURCE_SIDECAR = "ht_ledger_source_repair.csv"
+HT_NATURAL_KEY = ["match_date", "home_team", "away_team", "market"]
+RESTORE_LIVE, DUPLICATE = "restore_live", "duplicate_excluded"
+
+
+def ht_source_repair_rows(ht: pd.DataFrame) -> pd.DataFrame:
+    """The sidecar rows, in file order: a function-repr row is RESTORE_LIVE when no earlier row (of any
+    source) carries its natural key, else DUPLICATE (an earlier row already is that tip)."""
+    if ht is None or ht.empty or "source" not in ht.columns:
+        return pd.DataFrame(columns=[*HT_KEY, "action", "reason"])
+    nk = _keyframe(ht, HT_NATURAL_KEY).apply(tuple, axis=1)
+    bad = ht["source"].astype(str).str.startswith("<function")
+    first = ~nk.duplicated(keep="first")
+    out = ht.loc[bad, [c for c in HT_KEY if c in ht.columns]].copy()
+    out["action"] = [RESTORE_LIVE if first[i] else DUPLICATE for i in out.index]
+    out["reason"] = [("first row of this tip; source held a function repr (writer bug 2026-11-23..30) - "
+                      "read as live") if a == RESTORE_LIVE else
+                     "repeat of an earlier row of the same tip (dedupe broken by the same bug) - stays excluded"
+                     for a in out["action"]]
+    return out
+
+
+def ht_repair_source(ht: pd.DataFrame, out_dir=None) -> pd.DataFrame:
+    """`ht` with source = "live" on the sidecar's RESTORE_LIVE rows (stored value kept in
+    `source_stored`). DUPLICATE rows keep their stored source, so every live filter still drops them."""
+    listed = _read(sidecar(HT_SOURCE_SIDECAR, out_dir))
+    if listed is None or listed.empty or ht is None or ht.empty or "source" not in ht.columns:
+        return ht
+    keep = listed[listed["action"].astype(str) == RESTORE_LIVE]
+    m = _member(ht, keep, HT_KEY)
+    if not m.any():
+        return ht
+    ht = ht.copy()
+    ht["source_stored"] = ht["source"]
+    ht.loc[m, "source"] = "live"
+    return ht
+
+
 # ── Top picks frozen after kickoff ───────────────────────────────────────────────────────────────
 def top_picks_late_mask(frozen: pd.DataFrame, out_dir=None) -> pd.Series:
     listed = _read(sidecar("top_picks_frozen_after_kickoff.csv", out_dir))
@@ -347,6 +391,7 @@ def build(out_dir=None) -> dict:
     unp[hcols].assign(reason="settled at the model's own fair odds - no market price recorded",
                       action="excluded from every HT P/L display; ledger value kept") \
         .to_csv(cdir / "ht_ledger_unpriced.csv", index=False)
+    ht_source_repair_rows(h).to_csv(cdir / HT_SOURCE_SIDECAR, index=False)
     summary["ht"] = {"settled": int(settled.sum()), "unpriced": int(len(unp)),
                      "pnl_all": round(float(pd.to_numeric(h.loc[settled, "pnl"]).sum()), 2),
                      "pnl_unpriced": round(float(pd.to_numeric(unp["pnl"]).sum()), 2),
