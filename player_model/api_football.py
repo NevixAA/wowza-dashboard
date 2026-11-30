@@ -461,8 +461,9 @@ def get_fixture_player_stats(fixture_id: int) -> list[dict]:
     PROVIDER NULLS STAY None (Data Truth, 2026-11-02). API-Football sends null for minutes and
     for counting stats it did not record (commonly goals.total / shots.on for a player with none,
     and everything for an unused substitute). This used to write 0 for every null, so "not
-    recorded" and "recorded zero" were indistinguishable to every consumer. `started` is None when
-    the provider sent neither `substitute` nor minutes. Settlement reads the raw records
+    recorded" and "recorded zero" were indistinguishable to every consumer. `started` is the stored
+    lineup role, else the team's substitute flag when trustworthy, else None
+    (player_model.started_source). Settlement reads the raw records
     (fixture_players_raw) and decides itself what a null means.
 
     OWNER RULE 2026-11-04 (refined in fix round 9): the provider's null for a count is its "none"
@@ -475,21 +476,21 @@ def get_fixture_player_stats(fixture_id: int) -> list[dict]:
     players = []
     raw = fixture_players_raw(fixture_id, cache_hours=168)   # 7 days
     answered = fixture_answered(raw)
+    from .started_source import fixture_lineup_roles, started_from, substitute_flag_trusted
+    roles = fixture_lineup_roles(fixture_id)
     for team_data in raw:
         team_name = (team_data.get("team") or {}).get("name")
+        trusted = substitute_flag_trusted(team_data.get("players") or [])
         for player_entry in team_data.get("players") or []:
             p   = player_entry.get("player") or {}
             s   = (player_entry.get("statistics") or [{}])[0] or {}
             games = s.get("games") or {}
             c = player_counts(s, answered)
             minutes = _int_or_none(games.get("minutes"))
-            sub = games.get("substitute")
-            if sub is not None:
-                started = not bool(sub)
-            elif minutes is not None:
-                started = minutes > 45
-            else:
-                started = None
+            # stored lineup, else a trustworthy substitute flag, else None - never guessed from
+            # minutes (player_model.started_source, owner data-truth rule 2026-11-30)
+            _st = started_from(roles.get(_int_or_none(p.get("id"))), games.get("substitute"), trusted)
+            started = None if _st is None else bool(_st)
 
             players.append({
                 "fixture_id":      fixture_id,
