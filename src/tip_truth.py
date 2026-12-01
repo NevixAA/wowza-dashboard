@@ -29,7 +29,8 @@ THE FOUR CHECKS (one reason per tip, the first that fails, in this order):
                     nothing is defaulted or filled.
   4. REAL MARKET    the named book actually quoted that market / side for that
                     match in a captured snapshot at or before the price's capture time
-                    (output/book_odds_snapshots.csv + archive; props: output/player_prop_odds_history.csv)
+                    (output/book_odds_snapshots.csv + archive; props: output/player_prop_odds_history.csv,
+                    + its _archive/ when scanning frozen picks, + output/prop_quotes/<day>.csv)
                     (MARKET_NOT_OFFERED_BY_BOOK). Owner 2026-11-28 ("Show them, no stake (Recommended)"): a real
                     market means the bookmaker quoted it, NOT that it has an approved bar. A pick with no approved
                     bar passes this gate and is shown with "No stake: no approved bar" (owner 2026-11-22 "show all 3
@@ -328,7 +329,13 @@ class Snapshots:
                 self.quotes[k] = list(zip(pd.to_datetime(g["match_date"], errors="coerce"), g["ts"]))
 
     @classmethod
-    def load(cls, out_dir: Path | None = None) -> "Snapshots":
+    def load(cls, out_dir: Path | None = None, props_archive: bool = False) -> "Snapshots":
+        """`props_archive=True` (the frozen-ledger scan) also reads output/player_prop_odds_history_archive/: the
+        history is a ROLLING file (src/rolling_store) whose played match dates move there, so without it a frozen
+        pick's evidence - its quote rows AND the player_id -> quoted-name bridge to prop_quotes/ - ages out and an
+        already-passing pick flips to MARKET_NOT_OFFERED_BY_BOOK days later. The production gate keeps the live
+        file only (default False): fresh candidates are upcoming matches, whose complete quote history the live
+        file holds, so their verdicts stay exactly as before."""
         od = Path(out_dir) if out_dir else ROOT / "output"
         cols = ["snapshot_ts", "league", "match_date", "match", "bookmaker", "market", "side"]
         frames = []
@@ -341,9 +348,13 @@ class Snapshots:
         team = pd.concat(frames, ignore_index=True) if frames else None
         props = None
         pp = od / "player_prop_odds_history.csv"
-        if pp.exists():
-            props = pd.read_csv(pp, usecols=lambda c: c in ("snapshot_ts", "match_date", "market", "bookmaker",
-                                                            "player_id", "player"), dtype=str).dropna(subset=["player_id"])
+        pcols = ("snapshot_ts", "match_date", "market", "bookmaker", "player_id", "player")
+        if props_archive:
+            from src import rolling_store
+            props = rolling_store.read_all(pp, usecols=lambda c: c in pcols, dtype=str)
+            props = props.dropna(subset=["player_id"]) if "player_id" in props.columns else None
+        elif pp.exists():
+            props = pd.read_csv(pp, usecols=lambda c: c in pcols, dtype=str).dropna(subset=["player_id"])
         qf = []
         for p in sorted((od / "prop_quotes").glob("*.csv")):
             try:
@@ -669,7 +680,7 @@ def scan(root: Path | None = None, out_dir: Path | None = None) -> pd.DataFrame:
     root = Path(root) if root else ROOT
     od = Path(out_dir) if out_dir else root / "output"
     af = AFIndex.load(root)
-    snaps = Snapshots.load(od)
+    snaps = Snapshots.load(od, props_archive=True)       # a frozen pick's evidence must not age out
     out = []
     for name, (fname, kind, keys) in LEDGERS.items():
         p = od / fname
