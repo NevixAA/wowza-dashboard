@@ -310,7 +310,10 @@ def evaluate(now: datetime | None = None) -> list[dict]:
     return [side_routing(plan, policy), stake_mapping(plan),
             shadow_settlement(_json(OUT / "shadow_settlement_health.json")),
             challenger_coverage(shadow, now), certified_clv(shadow, _json(OUT / "clv_collection_health.json")),
-            stale_artifacts(_json(OUT / "artifact_manifest.json")), forward_progress(prog, pro_ok),
+            # "Forward candidate progress" is ARCHIVED (owner 2026-12-01, "Archive it too"): it tracked the
+            # 2026-10-20 edge-study / VALUABLE candidates, both retired; its producer was the blocked Pro repo.
+            # forward_progress() stays for the record; evaluate() no longer lists it.
+            stale_artifacts(_json(OUT / "artifact_manifest.json")),
             workflow_health(_json(OUT / "workflow_health.json")), fantasy_status(_json(OUT / "fantasy_v2_summary.json")),
             weekly_research_panel(_json(ROOT / "config" / "league_market_regimes.json"), _research_lock_status(),
                                   _json(OUT / "league_market_health.json"), now)]
