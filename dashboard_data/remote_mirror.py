@@ -42,6 +42,13 @@ and returns COMPATIBLE / STALE_BUILD / INCOMPATIBLE / UNKNOWN / NOT_SYNCED / BUI
 incompatible schema is never shown as healthy. Bump DASHBOARD_SCHEMA_VERSION whenever a page starts
 depending on a data shape older data cannot satisfy.
 
+LOCAL SOURCE (owner 2026-12-01, the dashboard on the Wowza server). With env WOWZA_LOCAL_DATA_ROOT set to a
+directory that holds v9's files at their repo paths (filled on the server from the current v9 snapshot), a sync
+COPIES the manifest files from there instead of downloading them: no network, no token. The directory also holds
+deploy/dashboard_manifest.json (v9's manifest at that data, for compatibility()) and .source_sha (the v9 commit the
+copy was taken from; absent -> sha None). A file is re-copied only when its size or mtime changed. A file absent
+from the local root is recorded missing, exactly like a 404. Unset -> the GitHub mirror above, unchanged.
+
 FRESHNESS. Data freshness shown on the pages still comes from file CONTENT (dashboard_data.core),
 never from mtime. What this module records - when it last synced, at which SHA, each file's ETag -
 lives in deploy/.mirror_sync.json and is reported by status(); it is never used to judge whether
@@ -201,8 +208,85 @@ def _fetch_one(rel: str, ref: str, etag: str | None) -> tuple[str, str, str | No
 
 
 # ── sync ──────────────────────────────────────────────────────────────────────────────────────
+LOCAL_ROOT_ENV = "WOWZA_LOCAL_DATA_ROOT"
+LOCAL_SHA_FILE = ".source_sha"
+
+
+def local_root() -> Path | None:
+    """The local data root (env WOWZA_LOCAL_DATA_ROOT) when set, else None (GitHub mirror)."""
+    r = os.getenv(LOCAL_ROOT_ENV, "").strip()
+    return Path(r) if r else None
+
+
+def _sync_local(src: Path) -> dict:
+    """One pass from a local copy of v9 (LOCAL SOURCE above). Same record and summary shape as sync()."""
+    t0 = time.time()
+    files = data_files()
+    prev = _read_sync()
+    sigs: dict = {k: v for k, v in (prev.get("etags") or {}).items() if str(v).startswith("local:")}
+    try:
+        sha = (src / LOCAL_SHA_FILE).read_text(encoding="utf-8").strip() or None
+    except OSError:
+        sha = None
+    counts = {"updated": 0, "unchanged": 0, "missing": 0, "failed": 0}
+    missing: dict = {}
+    for rel in files:
+        s, dest = src / rel, ROOT / rel
+        try:
+            if not s.is_file():
+                counts["missing"] += 1
+                missing[rel] = True
+                sigs.pop(rel, None)
+                continue
+            stt = s.stat()
+            sig = f"local:{stt.st_size}:{stt.st_mtime_ns}"
+            if dest.exists() and sigs.get(rel) == sig:
+                counts["unchanged"] += 1
+                continue
+            _write_atomic(dest, s.read_bytes())
+            sigs[rel] = sig
+            counts["updated"] += 1
+        except Exception:                                            # noqa: BLE001 - old copy stays
+            counts["failed"] += 1
+    ok = counts["failed"] == 0
+    try:
+        body = (src / V9_MANIFEST_REL).read_bytes()
+        json.loads(body)
+        _write_atomic(V9_MANIFEST_COPY, body)
+        outcome = "updated"
+    except FileNotFoundError:
+        outcome = "missing"
+    except Exception:                                                # noqa: BLE001
+        outcome = "failed"
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    v9m = {"outcome": outcome, "ref": sha or "local", "at_utc": now}
+    rec = {
+        "synced_at_utc": now if ok else prev.get("synced_at_utc"),
+        "attempted_at_utc": now,
+        "sha": sha if ok else prev.get("sha"),
+        "mode": "local",
+        "counts": counts,
+        "files": len(files),
+        "seconds": round(time.time() - t0, 2),
+        "etags": sigs,
+        "missing": missing,
+        "v9_manifest": v9m,
+    }
+    try:
+        _write_atomic(SYNC_FILE, json.dumps(rec, indent=1).encode("utf-8"))
+    except Exception:                                                # noqa: BLE001
+        pass
+    out = {k: v for k, v in rec.items() if k not in ("etags", "missing")}
+    out["missing_files"] = sorted(missing)
+    _STATE["last_result"] = out
+    return out
+
+
 def sync(force_full: bool = False) -> dict:
     """One mirror pass. Safe to call directly (scripts, tests); returns a summary dict."""
+    src = local_root()
+    if src is not None:
+        return _sync_local(src)
     t0 = time.time()
     files = data_files()
     prev = _read_sync()

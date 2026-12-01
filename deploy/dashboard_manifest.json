@@ -158,7 +158,7 @@
   },
   {
    "path": "dashboard_data/private_prices.py",
-   "bytes": 3690
+   "bytes": 4839
   },
   {
    "path": "dashboard_data/pro.py",
@@ -178,7 +178,7 @@
   },
   {
    "path": "dashboard_data/remote_mirror.py",
-   "bytes": 19235
+   "bytes": 22708
   },
   {
    "path": "dashboard_data/research_pro_view.py",
@@ -2636,7 +2636,7 @@
  ],
  "totals": {
   "code_files": 235,
-  "code_bytes": 4593395,
+  "code_bytes": 4598017,
   "data_files": 153,
   "data_bytes": 44771055
  },
