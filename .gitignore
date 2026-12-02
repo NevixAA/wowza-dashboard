@@ -16,6 +16,7 @@ __pycache__/
 /output/
 /reports/
 # individual data files
+/config/architecture_map.json
 /config/auto_leagues.json
 /config/bankroll_policy.json
 /config/league_market_regimes.json

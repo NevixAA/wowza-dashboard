@@ -164,6 +164,8 @@ PAGES = [
     ("pages/31_🚚_Migration.py",         "Migration",         "🚚", "admin"),   # owner 2026-11-29: Plan B steps + server jobs
     ("pages/32_📐_Bars_Rules.py",        "Bars & rules",      "📐", "admin"),   # owner 2026-11-29: bars in force + rules
     ("pages/33_🗂️_Research_Pro.py",      "Research & Pro outputs", "🗂️", "admin"),   # owner 2026-11-29: Pro server outputs, research
+    ("pages/34_🗺️_Architecture.py",      "Architecture",      "🗺️", "admin"),   # owner 2026-12-02: data map, replaces the 11-24 static page
+    ("pages/35_🧱_Product_Wireframes.py", "Product wireframes", "🧱", "admin"),   # owner 2026-12-02: Phase A design, not live
     ("pages/account.py",                "Account",           "👤", "free"),
 ]
 
@@ -179,11 +181,11 @@ NAV = {
                      "pages/12_💼_Portfolio.py",
                      "pages/16_💰_Bankroll.py", "pages/5_🎯_Success_Rates.py"],
     "Tools":        ["pages/13_⚽_Fantasy.py", "pages/11_👤_Player_Props.py", "pages/14_🧩_Bet_Builder.py"],
-    "Research Lab": ["pages/33_🗂️_Research_Pro.py", "pages/18_🔧_League_Research.py", "pages/23_🎲_Specials.py", "pages/20_🧪_Model_Lab.py",
+    "Research Lab": ["pages/33_🗂️_Research_Pro.py", "pages/35_🧱_Product_Wireframes.py", "pages/18_🔧_League_Research.py", "pages/23_🎲_Specials.py", "pages/20_🧪_Model_Lab.py",
                      "pages/9_🎓_Model_Performance.py",
                      "pages/21_📡_Market_Intelligence.py", "pages/7_🔬_Pro.py",
                      "pages/8_🛰️_V11_Market.py", "pages/15_🔭_League_Scout.py", "pages/10_🤖_Agent_Analysis.py"],
-    "System":       ["pages/29_🧭_Admin_Board.py", "pages/31_🚚_Migration.py", "pages/32_📐_Bars_Rules.py", "pages/19_🩺_System_Health.py", "pages/24_📬_Daily_Progress.py", "pages/22_🏭_Production.py", "pages/0_🏠_Overview.py", "pages/4_ℹ️_Model_Info.py",
+    "System":       ["pages/29_🧭_Admin_Board.py", "pages/31_🚚_Migration.py", "pages/34_🗺️_Architecture.py", "pages/32_📐_Bars_Rules.py", "pages/19_🩺_System_Health.py", "pages/24_📬_Daily_Progress.py", "pages/22_🏭_Production.py", "pages/0_🏠_Overview.py", "pages/4_ℹ️_Model_Info.py",
                      "pages/account.py"],
 }
 NAV_SECTIONS = list(NAV)

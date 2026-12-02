@@ -68,7 +68,8 @@ if not WEEKS:
 def _week_text(w: str) -> str:
     d = W.week_dates(w)
     a, b = (pd.Timestamp(d[0]), pd.Timestamp(d[1]))
-    return f"Week {int(w.split('-W')[1])} · {a:%d %b} – {b:%d %b %Y}"
+    tag = " · in progress" if W.week_progress(w) == "in progress" else ""
+    return f"Week {int(w.split('-W')[1])} · {a:%d %b} – {b:%d %b %Y}{tag}"
 
 
 c1, c2 = st.columns([2, 3])
@@ -82,6 +83,14 @@ pr_w = W.week_slice(PROPS, week, "week")
 
 # ═══ SUMMARY ══════════════════════════════════════════════════════════════════════════════════════════════════════
 S = W.summary(t3_w, pr_w, gw_w)
+STATE = W.week_progress(week, S)
+if STATE == "in progress":
+    st.info(f"**In progress.** This week has not ended: the figures below count only what is settled so far "
+            f"({S['top3']['pending']} TOP-3 pick(s) and {S['predictions']['pending']:,} prediction(s) still "
+            "pending). They are not the week's result.")
+elif STATE == "settling":
+    st.info("**Settling.** The week has ended but some picks or predictions are not graded yet; the figures can "
+            "still change.")
 ui.metric_grid(W.tiles(S), per_row=3)
 
 # ═══ TOP-3 PICKS ══════════════════════════════════════════════════════════════════════════════════════════════════

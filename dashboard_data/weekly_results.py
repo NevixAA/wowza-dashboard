@@ -49,6 +49,23 @@ def week_dates(week: str) -> tuple[str, str] | None:
     return mon.isoformat(), (mon + _dt.timedelta(days=6)).isoformat()
 
 
+def week_progress(week: str, s: dict | None = None, now=None) -> str | None:
+    """'in progress' while the week's Sunday (UTC) has not ended, 'settling' when it has but a pick or prediction is
+    still pending, None when the week is closed and fully settled. A partial week's totals are not the week's result:
+    the page labels them (owner 2026-12-02)."""
+    d = week_dates(week)
+    if d is None:
+        return None
+    t = pd.Timestamp(now) if now is not None else pd.Timestamp.now(tz="UTC")
+    today = (t.tz_convert("UTC") if t.tzinfo else t).date()
+    if today <= _dt.date.fromisoformat(d[1]):
+        return "in progress"
+    # a part with no pending count is unknown, not zero: only a counted pending row makes the week 'settling'
+    counts = [s[k]["pending"] for k in ("top3", "props", "predictions")
+              if s and isinstance(s.get(k), dict) and s[k].get("pending") is not None]
+    return "settling" if any(int(c) > 0 for c in counts) else None
+
+
 def _ts(s) -> pd.Series:
     return pd.to_datetime(s, utc=True, errors="coerce")
 
