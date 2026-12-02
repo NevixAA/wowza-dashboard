@@ -233,14 +233,24 @@ def promotion_review() -> dict:
 
 # ── Monthly bankroll review (Pro src/bankroll) ────────────────────────────────────────────────
 def bankroll() -> dict:
-    """Pro's latest recommendation and its evidence tables. Display only — never edits a policy."""
-    out = {"recommendation": read_json(_f("output/bankroll/current_policy_recommendation.json"))}
-    for name in ("policy_candidates", "stress_tests", "walk_forward", "track_decisions",
-                 "convergence_leagues", "production_policy_path"):
-        out[name] = read_csv(_f(f"output/bankroll/{name}.csv"))
-    rec = out["recommendation"]
-    if rec:
-        out["freshness"] = freshness_from_timestamp(rec.get("generated_at", "").replace(" UTC", "Z").replace(" ", "T"),
+    """Pro's latest bankroll review. Display only — never edits a policy.
+
+    Since 2026-12-01 Pro publishes the TOP-3 Clean Record review (calculation_version top3-review-*,
+    ADVISORY_ONLY) as exactly two files: current_policy_recommendation.json + track_evidence.json. The
+    old review's CSVs (policy_candidates, stress_tests, walk_forward, track_decisions, ...) are no longer
+    published and are not read. 'format' says which review the files hold: 'top3', 'legacy' (an old-format
+    recommendation, read without error so the page can say so) or None (nothing published)."""
+    rec = read_json(_f("output/bankroll/current_policy_recommendation.json"))
+    ev = read_json(_f("output/bankroll/track_evidence.json"))
+    rec = rec if isinstance(rec, dict) else {}
+    ev = ev if isinstance(ev, dict) else {}
+    rv = rec.get("review") if isinstance(rec.get("review"), dict) else {}
+    versions = [str(rv.get("calculation_version") or ""), str(ev.get("calculation_version") or "")]
+    fmt = "top3" if any(v.startswith("top3-review") for v in versions) else ("legacy" if (rec or ev) else None)
+    out = {"recommendation": rec, "track_evidence": ev, "format": fmt}
+    gen = str(rec.get("generated_at") or ev.get("generated_at") or "")
+    if gen:
+        out["freshness"] = freshness_from_timestamp(gen.replace(" UTC", "Z").replace(" ", "T"),
                                                     "monthly", "bankroll review")
     return out
 
@@ -387,8 +397,8 @@ def edge2_forward() -> dict:
 
 
 def bankroll_track_evidence() -> dict:
-    """The formal review's per-track evidence (Pro src/bankroll/evidence.track_evidence, keyed with v9's
-    track_key, so O/U 2.5 is per side). Read by the Bankroll page's 'since last formal review' panel."""
+    """The formal review's per-track evidence (output/bankroll/track_evidence.json). Since 2026-12-01 it is
+    the TOP-3 review's league x market x tier evidence; the Bankroll page reads it through bankroll()."""
     return read_json(_f("output/bankroll/track_evidence.json")) or {}
 
 
