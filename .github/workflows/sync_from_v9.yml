@@ -24,9 +24,10 @@ name: Sync from v9
 #
 # Never edit files here by hand: fix them in wowza-betting and let this run (or dispatch it).
 
+# SCHEDULE: since 2026-12-02 (owner "Move to server") the Wowza server runs this same build every 30 min
+# (:17 and :47 UTC, job dashboard_sync, its own write deploy key). This workflow stays for manual runs
+# (workflow_dispatch) and the v9 code-push ping (repository_dispatch); it no longer has a schedule.
 on:
-  schedule:
-    - cron: '17 * * * *'      # hourly; v9 code changes a few times a day at most
   workflow_dispatch:
   repository_dispatch:
     types: [v9-main-updated]
