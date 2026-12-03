@@ -251,6 +251,76 @@ def week_slice(d: pd.DataFrame, week: str, col: str) -> pd.DataFrame:
     return d[d[col].astype(str) == str(week)]
 
 
+# ── EFL goal-scorer props calibration line (owner 2026-12-02, EFL mission proposal 4) ─────────────────────────────
+#: written by scripts/build_prediction_gw_dataset.py (src/props_calibration.py) after settlement; display only
+PROPS_CAL_FILE = "output/props_goals_calibration_efl.csv"
+PROPS_CAL_ALL = "CLEAN_RECORD"
+PROPS_CAL_TOP_BAND = "P >= 0.30"
+PROPS_CAL_COLUMNS = ["Scope", "P band", "Settled", "Scored", "Predicted %", "Observed %", "Gap (pp)", "z",
+                     "Significant", "Scored needed (not significant)"]
+PROPS_STOP_RULE = ("Goal-scorer props stay UNSTAKED. No props bar may be proposed while the Clean Record EFL gap at "
+                   "P >= 0.30 is significant (|z| >= 2). Questions of one match are correlated, so z overstates the "
+                   "evidence: a non-significant gap is a precondition, never proof.")
+
+
+def load_props_calibration(path=None) -> pd.DataFrame:
+    """The stored calibration line; an empty frame when absent (shown as missing, never as 0)."""
+    from pathlib import Path
+    from dashboard_data import admin_board as AB
+    p = Path(path) if path is not None else Path(__file__).resolve().parents[1] / PROPS_CAL_FILE
+    return AB.read_csv(p)
+
+
+def _int_text(x) -> str:
+    return MISSING if x is None or pd.isna(x) else f"{int(x)}"
+
+
+def _sig_text(x) -> str:
+    if x is None or pd.isna(x) or str(x).strip() == "":
+        return MISSING
+    return "YES" if str(x).strip().lower() in ("true", "1") else "no"
+
+
+def props_calibration_table(cal: pd.DataFrame, week: str, scope: str | None = None) -> pd.DataFrame:
+    """Display rows for one week (or PROPS_CAL_ALL = the Clean Record to date), optionally one scope. A missing
+    figure is '–'."""
+    if cal is None or cal.empty or "week" not in cal.columns:
+        return pd.DataFrame(columns=PROPS_CAL_COLUMNS)
+    d = cal[cal["week"].astype(str) == str(week)]
+    if scope:
+        d = d[d["scope"] == scope]
+    if d.empty:
+        return pd.DataFrame(columns=PROPS_CAL_COLUMNS)
+    return pd.DataFrame({
+        "Scope": d["scope"].astype(str), "P band": d["band"].astype(str),
+        "Settled": [_int_text(x) for x in d["n"]], "Scored": [_int_text(x) for x in d["hits"]],
+        "Predicted %": [fmt_rate(x) for x in d["predicted_pct"]],
+        "Observed %": [fmt_rate(x) for x in d["observed_pct"]],
+        "Gap (pp)": [fmt_diff(x) for x in d["gap_pp"]],
+        "z": [fmt_rate(x, 2) for x in d["z"]],
+        "Significant": [_sig_text(x) for x in d["significant"]],
+        "Scored needed (not significant)": [_int_text(x) for x in d["hits_needed_not_significant"]],
+    }).reset_index(drop=True)
+
+
+def props_stop_rule(cal: pd.DataFrame) -> dict:
+    """BLOCKED while the Clean Record EFL top-band gap is significant; MET when it is not (a precondition only);
+    NO_DATA when nothing is stored or settled."""
+    if cal is None or cal.empty or "week" not in cal.columns:
+        return {"status": "NO_DATA"}
+    r = cal[(cal["week"].astype(str) == PROPS_CAL_ALL) & (cal["scope"] == "EFL")
+            & (cal["band"] == PROPS_CAL_TOP_BAND)]
+    if r.empty or pd.isna(r.iloc[0]["n"]) or int(r.iloc[0]["n"]) == 0 or pd.isna(r.iloc[0]["z"]):
+        return {"status": "NO_DATA"}
+    x = r.iloc[0]
+    s = _sig_text(x["significant"])
+    sig = abs(float(x["z"])) >= 2.0 if s == MISSING else s == "YES"
+    need = x["hits_needed_not_significant"]
+    return {"status": "BLOCKED" if sig else "MET", "n": int(x["n"]), "hits": int(x["hits"]),
+            "predicted_pct": float(x["predicted_pct"]), "observed_pct": float(x["observed_pct"]),
+            "z": float(x["z"]), "hits_needed": None if pd.isna(need) else int(need)}
+
+
 def leaks_price(df: pd.DataFrame) -> list[str]:
     """Columns whose name carries a price / bookmaker word (must be empty for every table of the page)."""
     return [c for c in df.columns if any(w in str(c).lower() for w in PRICE_WORDS)]

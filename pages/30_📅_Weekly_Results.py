@@ -145,8 +145,39 @@ if not gw_w.empty:
         ui.empty_state("NO_DATA", "No row for these filters.")
     else:
         ui.compact_table(t, RCFG, height=min(640, 38 + 35 * len(t)))
+# ═══ EFL GOAL-SCORER PROPS CALIBRATION (owner 2026-12-02) ═════════════════════════════════════════════════════════
+ui.section_header("EFL goal-scorer props calibration",
+                  "Predicted P(score) vs how often the player scored, in bands of P, for this week and for the Clean "
+                  "Record to date. Display only: goal-scorer props are not staked.")
+CAL = W.load_props_calibration()
+if CAL.empty:
+    ui.empty_state("NO_DATA", f"{W.PROPS_CAL_FILE} is absent: the calibration line is missing, not zero.")
+else:
+    rule = W.props_stop_rule(CAL)
+    if rule["status"] == "BLOCKED":
+        st.warning(f"**Stop rule: BLOCKED.** Clean Record EFL, P >= 0.30: predicted {rule['predicted_pct']:.1f}% vs "
+                   f"observed {rule['observed_pct']:.1f}% ({rule['hits']} of {rule['n']}, z {rule['z']:+.2f}). The gap "
+                   f"stops being significant at {rule['hits_needed']} or more scorers at this n. {W.PROPS_STOP_RULE}")
+    elif rule["status"] == "MET":
+        st.info(f"**Stop rule: gap not significant** (z {rule['z']:+.2f}, n {rule['n']}). A precondition only: a "
+                f"props bar still needs its own owner-approved proposal. {W.PROPS_STOP_RULE}")
+    else:
+        st.info(f"**Stop rule: no data yet.** {W.PROPS_STOP_RULE}")
+    c_scope, c_when = st.columns([3, 3])
+    scope = c_scope.selectbox("Scope", ["EFL", "Championship", "League One", "League Two"], key="wr_pc_scope",
+                              format_func=lambda s: "EFL (all three leagues)" if s == "EFL" else s)
+    when = c_when.radio("Period", ["week", "clean_record"], horizontal=True, key="wr_pc_when",
+                        format_func=lambda s: "This week" if s == "week" else "Clean Record to date")
+    pc = W.props_calibration_table(CAL, week if when == "week" else W.PROPS_CAL_ALL, scope)
+    if pc.empty:
+        ui.empty_state("NO_DATA", "No settled goal-scorer question for this scope and period.")
+    else:
+        ui.compact_table(pc, {c: ui.text_col(c) for c in W.PROPS_CAL_COLUMNS})
+    st.caption("z = (scored - sum of P) / sqrt(sum P(1-P)). Void and pending questions are not scored. Source: "
+               f"{W.PROPS_CAL_FILE} (src/props_calibration.py, rebuilt after settlement).")
+
 st.caption("Sources: output/prediction_gw_dataset.parquet (first sight, Clean Record), output/top3_league_ledger.csv, "
-           "output/props_top3_ledger.csv. No price is read for display.")
+           "output/props_top3_ledger.csv, output/props_goals_calibration_efl.csv. No price is read for display.")
 
 from utils.disclaimer import disclaimer_footer  # noqa: E402
 disclaimer_footer()
