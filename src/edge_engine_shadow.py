@@ -3,6 +3,9 @@
     output/edge_engine_shadow.csv    append-only, FIRST SIGHT per (selection_engine_version,
                                      fixture_id, market): the earliest pre-kickoff opinion is kept
                                      and existing bytes are never rewritten
+    output/edge_engine_priced.csv    append-only, FIRST PRICED SIGHT per the same key: the earliest
+                                     pre-kickoff row whose price meets the 3-book floor (priced_store;
+                                     owner 2026-12-02, EFL mission proposal 5). Read by src/top3_league
     output/edge_engine_health.json   this run: coverage of two-sided prices per market/track,
                                      state counts, one-sided counts, runtime (recorded generated_at)
 
@@ -39,12 +42,15 @@ import pandas as pd
 import config
 from src import edge_af_quotes as EAF
 from src import market_edge as ME
+from src.market_anchor import MIN_BOOKS_FOR_MEDIAN          # the owner's 3-book floor (priced_store)
 
 log = logging.getLogger(__name__)
 
 SHADOW_FILE = config.OUTPUT_DIR / "edge_engine_shadow.csv"
 HEALTH_FILE = config.OUTPUT_DIR / "edge_engine_health.json"
 SNAPSHOTS = config.OUTPUT_DIR / "book_odds_snapshots.csv"
+#: first sight that meets the 3-book floor (priced_store); read by src/top3_league
+PRICED_FILE = config.OUTPUT_DIR / "edge_engine_priced.csv"
 KEY = ["selection_engine_version", "fixture_id", "market"]
 
 #: family -> (p_model column, board price side A, board price side B, model_version column,
@@ -248,6 +254,35 @@ def append_first_sight(rows: pd.DataFrame, path: Path | None = None) -> int:
     return first_sight_store(path).append(rows)
 
 
+def priced_mask(rows: pd.DataFrame) -> pd.Series:
+    """Rows whose price is a cross-book median of >= MIN_BOOKS_FOR_MEDIAN (3) real two-sided books - the owner's
+    floor ("a match below 3 books stays unpriced"). The floor is the engine's own constant, never lowered here."""
+    if rows is None or rows.empty or not {"market_source", "n_books", "odds"} <= set(rows.columns):
+        return pd.Series(False, index=getattr(rows, "index", None), dtype=bool)
+    nb = pd.to_numeric(rows["n_books"], errors="coerce")
+    od = pd.to_numeric(rows["odds"], errors="coerce")
+    return (rows["market_source"].astype(str) == "MEDIAN_TWO_SIDED_BOOKS") \
+        & (nb >= MIN_BOOKS_FOR_MEDIAN) & (od > 1.0)
+
+
+def priced_store(path: Path | None = None):
+    """FIRST PRICED SIGHT (EFL mission proposal 5, owner 2026-12-02): per (engine version, fixture, market) the
+    FIRST pre-kickoff evaluation that meets the 3-book floor. Same columns and key as the shadow log, append-only.
+    WHY: the shadow log keeps the very first sight, often 5-7 days out, before the API-Football capture holds the
+    fixture (Clean Record EFL: 209 of 241 floor failures were first seen before that capture's first quote). The
+    real 3+-book price that arrives later was never recorded anywhere TOP-3 could read it."""
+    from src.research.first_sight import FirstSightStore
+    return FirstSightStore(Path(path) if path else PRICED_FILE, key=KEY, columns=SHADOW_COLS,
+                           observed_col="prediction_ts", kickoff_col="kickoff_utc")
+
+
+def append_first_priced(rows: pd.DataFrame, path: Path | None = None) -> int:
+    """Append the rows that meet the 3-book floor and whose key has no priced sight yet. Never rewrites bytes."""
+    if rows is None or rows.empty:
+        return 0
+    return priced_store(path).append(rows[priced_mask(rows)])
+
+
 def _source_mix(books_used) -> str:
     """'oddsapi' | 'apifootball' | 'both' | '' for one row's books_used."""
     srcs = {EAF.source_of(b) for b in str(books_used or "").split(";") if b and b != "nan"}
@@ -347,7 +382,13 @@ def run(preds: pd.DataFrame, bets: pd.DataFrame | None, side_bets: pd.DataFrame 
         params["_evidence_loaded"] = evidence is not None
         rows, per_side = evaluate_board(preds, side_bets, now, pairs, params, league_n, clv, evidence)
         n = append_first_sight(rows, shadow_path)
-        try:                                     # SHADOW contract check (src/contracts); observe only
+        try:                                     # first sight meeting the 3-book floor (TOP-3 reads it)
+            pp = Path(shadow_path).with_name(PRICED_FILE.name) if shadow_path else PRICED_FILE
+            n_priced = append_first_priced(rows, pp)
+        except Exception as e:                                        # noqa: BLE001
+            n_priced = 0
+            log.warning(f"[edge_shadow] priced first sight skipped ({type(e).__name__}: {e})")
+        try:                                    # SHADOW contract check (src/contracts); observe only
             from src.contracts.shadow import observe
             observe("edge_engine_shadow.csv (scored rows)", rows, "SELECTION_DECISION")
         except Exception:                                             # noqa: BLE001
@@ -358,7 +399,7 @@ def run(preds: pd.DataFrame, bets: pd.DataFrame | None, side_bets: pd.DataFrame 
         hp.write_text(json.dumps(h, indent=2, default=str), encoding="utf-8")
         st = rows["new_state"].value_counts().to_dict() if len(rows) else {}
         log.info(f"[edge_shadow] {ME.ENGINE_VERSION}: {len(rows)} fixture x market row(s), "
-                 f"+{n} first-sight, states {st}, {dt:.2f}s (shadow only)")
+                 f"+{n} first-sight, +{n_priced} first-priced, states {st}, {dt:.2f}s (shadow only)")
         return per_side
     except Exception as e:                                            # noqa: BLE001 - never break predict
         log.warning(f"[edge_shadow] skipped ({type(e).__name__}: {e}) - tips are unaffected "

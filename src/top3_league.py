@@ -62,6 +62,11 @@ ev_lower_bound first), across all markets of the league-week.
 CANDIDATES. The same pure builder as the research panel (league_weekly.build_candidates over
 output/edge_engine_shadow.csv, strictly pre-kickoff) into this module's OWN first-sight store
 output/top3_league_candidates.csv. Production never reads the research panel's files.
+FIRST PRICED SIGHT (owner 2026-12-02, EFL mission proposal 5). A first sight is often 5-7 days out, before the
+books quote O1.5 / O3.5 / BTTS, so its price missed the 3-book floor although 3+ books quoted the match long before
+the freeze. The same builder also runs over output/edge_engine_priced.csv (the shadow's first sight that MEETS the
+floor) into output/top3_league_candidates_priced.csv; at FREEZE a candidate below the floor takes that row when it
+was first seen strictly before FREEZE (first_priced()). The 3-book floor and every other rule are unchanged.
 
 GAMEWEEK, LOCK, FREEZE (GW-1 + WL-1, with one production change).
   * League-week = src/gameweek.league_week_id (GW-1, tip day). LOCK = the earliest kickoff among the
@@ -167,6 +172,13 @@ R_TIER_GATE = "TIER_NO_VALUE"              # qualifies on its bar but fails the 
 BAR_SOURCE = "LEAGUE"                      # the only source this module ever uses
 
 CANDIDATES_NAME = "top3_league_candidates.csv"
+#: FIRST PRICED SIGHT candidates (owner 2026-12-02, EFL mission proposal 5): built from the shadow's priced store
+#: (src/edge_engine_shadow.priced_store, output/edge_engine_priced.csv), only rows that meet the 3-book floor
+PRICED_CANDIDATES_NAME = "top3_league_candidates_priced.csv"
+PRICED_SHADOW_NAME = "edge_engine_priced.csv"
+#: the owner's price floor: a cross-book median of >= 3 real two-sided books (src.market_anchor)
+FLOOR_STATE = "TWO_SIDED_MULTI_BOOK"
+from src.market_anchor import MIN_BOOKS_FOR_MEDIAN as MIN_BOOKS   # noqa: E402 - 3, the owner's floor
 PICKS_NAME = "top3_league_ledger.csv"
 WEEKS_NAME = "top3_league_weeks.csv"
 REPORT_NAME = "top3_league_report.json"
@@ -361,7 +373,10 @@ def qualify(cands: pd.DataFrame, ctx: dict) -> pd.DataFrame:
         e = pm - pf if not (math.isnan(pm) or math.isnan(pf)) else float("nan")
         b, why = league_bars(ctx, str(r.get("league")), str(r.get("market")), str(r.get("side")))
         t, slot, pu = "", "", float("nan")
-        if str(r.get("price_quality_state")) not in LW.PRICED_STATES or math.isnan(e) or not (_num(r.get("odds")) > 1):
+        # owner 2026-12-02 "Yes, 3+ books everywhere": priced = a cross-book median of >= 3 two-sided books
+        # (FLOOR_STATE + n_books, meets_floor); a 1-2 book price (TWO_SIDED_SINGLE_BOOK, a 2-book median) is no price
+        if (str(r.get("price_quality_state")) != FLOOR_STATE or not (_num(r.get("n_books")) >= MIN_BOOKS)
+                or math.isnan(e) or not (_num(r.get("odds")) > 1)):
             why = R_NO_PRICE
         elif b is not None:
             # the cell decides (src/bars_opt/serve.py): its probability source, measure, odds range, ONE bar
@@ -827,7 +842,8 @@ def freeze_due(cands: pd.DataFrame, weeks_done: set, ctx: dict, now: pd.Timestam
                committed: dict | None = None, policy: dict | None = None,
                real_checker=None, stats: pd.DataFrame | None = None,
                start: pd.Timestamp | None = None, tiers: dict | None = None,
-               gate=None, truth=None, prior: set | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
+               gate=None, truth=None, prior: set | None = None,
+               priced: pd.DataFrame | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     """(new pick rows, new week rows) for every league-week whose FREEZE has passed and that is not
     decided yet. A week with 0 picks is still recorded (decided once, with its reasons). Pure apart
     from the injected policy / checker.
@@ -838,7 +854,9 @@ def freeze_due(cands: pd.DataFrame, weeks_done: set, ctx: dict, now: pd.Timestam
     `truth` (src/tip_truth, owner 2026-11-24 "no duplicates, no unreal data, not unreal markets"; run() always passes
     it): every candidate must resolve to ONE real API-Football fixture, carry a real named-book two-sided price and a
     real approved market, and one canonical match feeds at most one pick per market x side (also against `prior`,
-    the keys already in the ledger); a blocked candidate is never a member (counted under its truth reason)."""
+    the keys already in the ledger); a blocked candidate is never a member (counted under its truth reason).
+    `priced` = the FIRST PRICED SIGHT candidates (priced_candidate_store; owner 2026-12-02): a candidate whose first
+    sight misses the 3-book floor takes its first sighting that meets it before FREEZE (first_priced())."""
     if cands is None or cands.empty:
         return pd.DataFrame(columns=PICK_COLS), pd.DataFrame(columns=WEEK_COLS)
     cands = LW._plain(cands)
@@ -854,6 +872,9 @@ def freeze_due(cands: pd.DataFrame, weeks_done: set, ctx: dict, now: pd.Timestam
         freeze = lock - pd.Timedelta(minutes=float(lead_min))
         if now < freeze or (start is not None and freeze < start):
             continue
+        g, n_repriced = first_priced(g, priced, freeze)
+        if n_repriced:
+            log.info(f"[top3_league] {week}: {n_repriced} candidate(s) priced at their first 3-book sighting")
         q = qualify(g, ctx)
         truth_excl: Counter = Counter()
         if truth is not None and len(q):
@@ -913,6 +934,66 @@ def freeze_due(cands: pd.DataFrame, weeks_done: set, ctx: dict, now: pd.Timestam
 # ── stores ──────────────────────────────────────────────────────────────────────────────────────
 def candidate_store(od: Path) -> FirstSightStore:
     return LW.candidate_store(Path(od) / CANDIDATES_NAME)
+
+
+def priced_candidate_store(od: Path) -> FirstSightStore:
+    return LW.candidate_store(Path(od) / PRICED_CANDIDATES_NAME)
+
+
+def meets_floor(c: pd.DataFrame) -> pd.Series:
+    """Candidates priced by a cross-book median of >= 3 real two-sided books (the owner's floor). Pure."""
+    if c is None or c.empty:
+        return pd.Series(False, index=getattr(c, "index", None), dtype=bool)
+    nb = pd.to_numeric(c["n_books"], errors="coerce")
+    od = pd.to_numeric(c["odds"], errors="coerce")
+    return (c["price_quality_state"].astype(str) == FLOOR_STATE) & (nb >= MIN_BOOKS) & (od > 1.0)
+
+
+def first_priced(g: pd.DataFrame, priced: pd.DataFrame | None, freeze: pd.Timestamp) -> tuple[pd.DataFrame, int]:
+    """(week candidates, n re-priced). FIRST PRICED SIGHT (owner 2026-12-02, EFL mission proposal 5): a candidate
+    whose first-sight price misses the 3-book floor takes its FIRST sight that meets the floor - same key (engine
+    version, fixture id, market), first seen STRICTLY BEFORE the week's FREEZE, so it was captured before issue.
+    The whole row is taken (price, model probability and entry book of that one sighting), never mixed. A candidate
+    without such a sighting keeps its first-sight row and stays unpriced. The floor itself is unchanged. Pure."""
+    if g is None or g.empty or priced is None or priced.empty:
+        return g, 0
+    p = priced[meets_floor(priced)]
+    p = p[LW._ts(p["first_seen_at"]) < freeze] if len(p) else p
+    if p.empty:
+        return g, 0
+    key = LW.CAND_KEY
+    p = p.sort_values("first_seen_at", kind="mergesort").drop_duplicates(key, keep="first")
+    lookup = {tuple(str(x) for x in k): i for k, i in zip(p[key].itertuples(index=False, name=None), p.index)}
+    miss = ~meets_floor(g)
+    out, n = g.astype(object).copy(), 0
+    for i in g.index[miss.to_numpy()]:
+        j = lookup.get(tuple(str(g.at[i, k]) for k in key))
+        if j is None:
+            continue
+        row = p.loc[j]
+        for c in out.columns:
+            if c in row.index:
+                out.at[i, c] = row[c]
+        n += 1
+    return out, n
+
+
+def effective_candidates(cands: pd.DataFrame | None, priced: pd.DataFrame | None,
+                         weeks: pd.DataFrame | None) -> pd.DataFrame | None:
+    """The candidates each DECIDED week actually used: first_priced() per week at its recorded freeze_ts. For readers
+    (src/stake_drought) that classify why a candidate was not picked. Pure."""
+    if cands is None or cands.empty or priced is None or priced.empty or weeks is None or weeks.empty:
+        return cands
+    need = set(LW.CAND_KEY) | {"first_seen_at", "price_quality_state", "n_books", "odds"}
+    if not (need <= set(cands.columns) and need <= set(priced.columns)
+            and {"league_week_id", "freeze_ts"} <= set(weeks.columns) and "league_week_id" in cands.columns):
+        return cands
+    fz = dict(zip(weeks["league_week_id"].astype(str), LW._ts(weeks["freeze_ts"])))
+    parts = []
+    for wk, g in cands.groupby(cands["league_week_id"].astype(str), sort=False):
+        f = fz.get(wk)
+        parts.append(first_priced(g, priced, f)[0] if f is not None and pd.notna(f) else g)
+    return pd.concat(parts).loc[cands.index] if parts else cands
 
 
 def picks_store(od: Path) -> FirstSightStore:
@@ -999,6 +1080,12 @@ def run(now=None, out_dir: Path | None = None, root: Path | None = None, env: di
         cands = LW.build_candidates(shadow, preds, LW.registry_entries(), plan, champs, ME.load_params(), now)
         cs = candidate_store(od)
         res["candidates_appended"] = cs.append(cands)
+        # FIRST PRICED SIGHT (owner 2026-12-02): the same builder over the shadow's priced store, floor rows only
+        pshadow = LW._read(od / PRICED_SHADOW_NAME)
+        pcs = priced_candidate_store(od)
+        if len(pshadow):
+            pc = LW.build_candidates(pshadow, preds, LW.registry_entries(), plan, champs, ME.load_params(), now)
+            res["priced_candidates_appended"] = pcs.append(pc[meets_floor(pc)] if len(pc) else pc)
         if lead is None:
             res["status"] = "FREEZE_LEAD_NOT_SET"
         else:
@@ -1032,7 +1119,8 @@ def run(now=None, out_dir: Path | None = None, root: Path | None = None, env: di
                 truth = TT.default(out_dir=od, root=root, bars_ok=truth_bars_ok(ctx))
                 prior = TT.prior_keys(truth, picks_store(od).read(), "team")
                 picks, weeks = freeze_due(cs.read(), done, ctx, now, lead, committed, _policy(),
-                                          real_track_checker(), stats, start, tiers, gate, truth, prior)
+                                          real_track_checker(), stats, start, tiers, gate, truth, prior,
+                                          pcs.read())
                 migrate_ledger(od)               # owner 2026-11-22: stake columns before the first new append
                 res["picks_appended"] = picks_store(od).append(picks)
                 res["weeks_decided"] = ws.append(weeks)
@@ -1042,6 +1130,14 @@ def run(now=None, out_dir: Path | None = None, root: Path | None = None, env: di
         log.warning(f"[top3_league] run skipped ({type(e).__name__}: {e}) - other tips unaffected")
         res["error"] = f"{type(e).__name__}: {e}"[:300]
     return res
+
+
+def _af_fixture_id(r) -> str:
+    """The pick's API-Football fixture id for the 48 h reschedule rule: its canonical match 'af:<id>' (tip_truth,
+    from 2026-11-24). The ledger's fixture_id is the OddsAPI event id, which ActualKickoffs (keyed by API-Football
+    id) can never find - so before 2026-12-02 no TOP-3 pick could be voided as rescheduled. Blank -> fixture_id."""
+    c = str(r.get("canonical_match") or "").strip()
+    return c[3:] if c.lower().startswith("af:") and c[3:].strip() else str(r.get("fixture_id") or "")
 
 
 def settle_picks(picks: pd.DataFrame, v91: pd.DataFrame | None, now: pd.Timestamp,
@@ -1063,7 +1159,7 @@ def settle_picks(picks: pd.DataFrame, v91: pd.DataFrame | None, now: pd.Timestam
         ko = pd.to_datetime(r["kickoff_utc"], utc=True, errors="coerce")
         if pd.isna(ko) or now < ko + pd.Timedelta(minutes=LW.SETTLE_DELAY_MIN):
             continue
-        if actual is not None and RV.void_reason(r["kickoff_utc"], actual.get(r["fixture_id"]), now):
+        if actual is not None and RV.void_reason(r["kickoff_utc"], actual.get(_af_fixture_id(r)), now):
             for k, v in {"result": "VOID", "won": "", "flat_pnl": "0.0", "settle_status": "SETTLED",
                          "settled_at": stamp}.items():
                 out.iat[i, out.columns.get_loc(k)] = v

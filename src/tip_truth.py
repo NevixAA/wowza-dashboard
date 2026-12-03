@@ -67,13 +67,15 @@ BOOK_NOT_APPROVED = "BOOK_NOT_APPROVED"
 NO_CAPTURE = "NO_CAPTURE_TIME"
 CAPTURED_LATE = "CAPTURED_AFTER_SEND"
 ONE_SIDED = "ONE_SIDED_PRICE"
+#: owner 2026-12-02 "Yes, 3+ books everywhere": a team price quoted by fewer than 3 two-sided books is no price
+UNDER_3_BOOKS = "PRICE_UNDER_3_BOOKS"
 NOT_IN_BARS = "MARKET_NOT_IN_APPROVED_BARS"
 NOT_OFFERED = "MARKET_NOT_OFFERED_BY_BOOK"
 
 FIXTURE_REASONS = (NO_LEAGUE_AF_ID, AF_TEAM_UNRESOLVED, NO_AF_FIXTURE, AF_AMBIGUOUS, AF_KICKOFF_MISMATCH,
                    AF_NOT_PLAYABLE)
 DUP_REASONS = (DUPLICATE, STALE_EVENT)
-PRICE_REASONS = (NO_PRICE, NO_BOOK, MEDIAN_ONLY, BOOK_NOT_APPROVED, NO_CAPTURE, CAPTURED_LATE, ONE_SIDED)
+PRICE_REASONS = (NO_PRICE, UNDER_3_BOOKS, NO_BOOK, MEDIAN_ONLY, BOOK_NOT_APPROVED, NO_CAPTURE, CAPTURED_LATE, ONE_SIDED)
 MARKET_REASONS = (NOT_IN_BARS, NOT_OFFERED)        # NOT_IN_BARS: history only (scan of picks before 2026-11-28)
 CHECK_OF = {**{r: "1_real_fixture" for r in FIXTURE_REASONS}, **{r: "2_no_duplicates" for r in DUP_REASONS},
             **{r: "3_real_price" for r in PRICE_REASONS}, **{r: "4_real_market" for r in MARKET_REASONS}}
@@ -103,8 +105,15 @@ def book_key(name) -> str:
 
 
 #: a cross-book median is a real price only over at least this many NAMED books (src.btts_odds.book_label writes
-#: "median:" + the sorted distinct book keys). Today's engine median uses 2+; PR #104 (O/U 2.5) uses 3+.
-MEDIAN_MIN_BOOKS = 2
+#: "median:" + the sorted distinct book keys). Owner 2026-12-02 "Yes, 3+ books everywhere": 3 (was 2), the same
+#: floor as src.market_anchor.MIN_BOOKS_FOR_MEDIAN.
+MEDIAN_MIN_BOOKS = 3
+#: owner 2026-12-02: a TEAM pick's price must be backed by at least this many two-sided books (its n_books)
+MIN_BOOKS_TEAM = 3
+#: PROPS ARE EXEMPT from the 3-book rule (owner 2026-12-02 "Keep props as no-stake learning picks"): props TOP-3
+#: keeps its single named-book price, is always shown "no stake, learning only" (src/props_top3: stake 0,
+#: STAKE_LABEL_DEFAULT) and is never staked. A props median label keeps the pre-2026-12-02 minimum of 2 named books.
+PROPS_MEDIAN_MIN_BOOKS = 2
 
 
 def median_books(label) -> list[str] | None:
@@ -409,6 +418,10 @@ class TipTruth:
     def price(self, r: dict, now, kind: str = "team") -> str:
         if not _f(r.get("odds")) > 1.0:
             return NO_PRICE
+        # owner 2026-12-02 "Yes, 3+ books everywhere" (1-2 books = unpriced) - TEAM markets only; props are exempt
+        # ("Keep props as no-stake learning picks", see PROPS_MEDIAN_MIN_BOOKS)
+        if kind == "team" and not _f(r.get("n_books")) >= MIN_BOOKS_TEAM:
+            return UNDER_3_BOOKS
         raw = str(r.get("entry_bookmaker") or "").strip()
         if not raw or raw.lower() == "nan":
             if not book_exempt(r):
@@ -419,7 +432,7 @@ class TipTruth:
         if books is not None:
             # the cross-book MEDIAN basis (coordinator 2026-11-24): today's engine median (2+ named books) and
             # PR #104's O/U 2.5 median of 3+ real books are both a real price; a "median" naming < 2 books is not
-            if len(books) < MEDIAN_MIN_BOOKS:
+            if len(books) < (MEDIAN_MIN_BOOKS if kind == "team" else PROPS_MEDIAN_MIN_BOOKS):
                 return MEDIAN_ONLY
         # owner 2026-11-28 (coordinator answer, the owner's words "a real captured named-book price", "as many
         # bookmakers as we can have"): ANY named bookmaker counts - no approved-order restriction. BOOK_NOT_APPROVED
