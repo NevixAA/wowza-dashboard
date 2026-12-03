@@ -59,6 +59,23 @@ if _tp:
         with st.expander("Proposed gate changes"):
             ui.dataframe(_tp["rows"], hide_index=True, width="stretch")
 
+# ── monthly bar re-measure (own namespace; owner 2026-12-02 "Fix it, then switch on") ──────────────
+_mp = production_view.monthly_bars_proposal()
+if _mp:
+    _mbasis = _mp.get("basis_label")
+    _mn = _mp.get("n_serving_changes")
+    _mtxt = (f"**Monthly bar re-measure {_mp['proposal_id']}** for {_mp.get('month', '?')} — basis "
+             f"**{_mbasis if _mbasis is not None else 'MISSING (the proposal states no basis)'}** · "
+             f"{_mn if _mn is not None else '—'} league × market bar(s) "
+             f"would change if approved · state **{_mp['state']}**")
+    if _mp["state"] == "AWAITING_OWNER":
+        st.info(_mtxt + f". A proposal only: nothing changes until the owner approves entries. Read `{_mp.get('summary_md')}`.")
+    else:
+        st.caption(_mtxt + ".")
+    if _mp["state"] in ("AWAITING_OWNER", "APPROVED_NOT_APPLIED") and not _mp["rows"].empty:
+        with st.expander("Monthly re-measure: proposed bar changes"):
+            ui.dataframe(_mp["rows"], hide_index=True, width="stretch")
+
 # ── stake plan ─────────────────────────────────────────────────────────────────────────────────
 ui.section_header("Current bets and stakes")
 if _fstate != "FRESH":                     # the header chip states freshness; the long banner only when not fresh

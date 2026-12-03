@@ -113,3 +113,22 @@ def threshold_proposal(latest: Path | None = None, approvals: Path | None = None
         for c in lt.get("serving_changes") or []])
     return {**lt, "state": state, "approved_by": (appr[0].get("approved_by") if appr else None),
             "applied_at": (hist[-1].get("applied_at") if hist else None), "rows": rows}
+
+
+#: the monthly bar re-measure's own pointer (owner 2026-12-02: its own namespace, never the approved pointer)
+MONTHLY_LATEST = ROOT / "output" / "threshold_proposals" / "bars_monthly" / "latest.json"
+
+
+def monthly_bars_proposal(latest: Path | None = None, approvals: Path | None = None,
+                          applied: Path | None = None) -> dict:
+    """The newest monthly bar re-measure proposal (src/bars_opt/live.py), or {} before the first run. Rows show
+    the ONE qualifying bar per cell (retired tier words are never shown) and `basis` says what it rests on."""
+    tp = threshold_proposal(latest or MONTHLY_LATEST, approvals, applied)
+    if not tp:
+        return {}
+    rows = pd.DataFrame([{
+        "entry": c.get("entry_id"), "change": c.get("change"),
+        "Qualifying bar now": (c.get("served_now") or {}).get("valuable"),
+        "Qualifying bar if approved": (c.get("served_if_approved") or {}).get("valuable")}
+        for c in tp.get("serving_changes") or []])
+    return {**tp, "rows": rows, "basis_label": (tp.get("basis") or {}).get("label")}

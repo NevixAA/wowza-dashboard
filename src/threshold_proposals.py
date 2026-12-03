@@ -45,6 +45,11 @@ SCHEMA = "wowza.threshold_proposal/1"
 SERVING_FIELDS = ("approved", "drop", "sniper_th", "marksman_th", "valuable_th", "bars_opt")
 EVIDENCE_FIELDS = ("bets_oos", "roi_oos", "oos_matchdays", "oos_roi_ci95", "bets_insample", "roi_insample",
                    "bets", "roi")
+#: proposal shape of the optimized-bars serving cells ({"bars_opt": {side: cell}}, src/bars_opt/serve.py): one
+#: qualifying bar per cell, so the reading copy shows that bar and the cell verdicts - never the retired tier words
+SHAPE_CELLS = "bars_opt_cells"
+#: what the reading copy says for a market without a candidate file when the caller gives no reason
+MISSING_DEFAULT = "no candidate file (a backtest job failed or timed out, or the market was not run)"
 APPROVAL_RULE = ("optimizer rule (src/backtest.py): approved = walk-forward OOS ROI > 0 on >= 20 OOS bets; "
                  "this is a PROPOSAL only - nothing serves until the owner approves the entry")
 
@@ -226,8 +231,14 @@ def _roi_by_league(evidence_dir: Path | None) -> dict:
 
 def build_proposal(candidates: dict, *, month: str | None = None, created_at: str | None = None,
                    source: dict | None = None, evidence_dir: Path | None = None, root: Path | None = None,
-                   resolve: bool = True) -> dict:
-    """Compare every candidate cell with production and return the proposal (nothing is written)."""
+                   resolve: bool = True, basis: dict | None = None, shape: str | None = None,
+                   missing_reasons: dict | None = None) -> dict:
+    """Compare every candidate cell with production and return the proposal (nothing is written).
+
+    basis: what the evidence rests on ({"label": "BACKTEST, N live Clean Record rows", ...}), shown at the top
+    of the reading copy (owner: backtests prove nothing, so a proposal says when it is backtest-based).
+    shape: SHAPE_CELLS for optimized-bars serving cells (reading copy without retired tier words).
+    missing_reasons: {market: why it has no candidates} - otherwise MISSING_DEFAULT."""
     from src import research_lock as L
     root = Path(root) if root is not None else ROOT
     now = datetime.now(timezone.utc)
@@ -281,9 +292,15 @@ def build_proposal(candidates: dict, *, month: str | None = None, created_at: st
          "deployed_env": L.deployed_env(),
          "markets_with_candidates": sorted(candidates),
          "markets_missing": [m for m in MARKETS if m not in candidates],
+         "markets_missing_reasons": {m: (missing_reasons or {}).get(m, MISSING_DEFAULT)
+                                     for m in MARKETS if m not in candidates},
          "base_digests": L.threshold_file_digests(root),
          "entries": entries,
          "roi_by_league": _roi_by_league(evidence_dir)}
+    if basis is not None:
+        p["basis"] = basis
+    if shape is not None:
+        p["shape"] = shape
     p["proposal_hash"] = proposal_hash(p)
     p["proposal_id"] = f"TP-{created_at[:10]}-{p['proposal_hash'][:8]}"
     return p
@@ -293,7 +310,71 @@ def _fmt(x) -> str:
     return "-" if x is None else (f"{x:.2f}" if isinstance(x, float) else str(x))
 
 
+def _missing_md(p: dict) -> str:
+    miss = p.get("markets_missing") or []
+    if not miss:
+        return ""
+    why = p.get("markets_missing_reasons") or {}
+    return " · **no candidates for: " + ", ".join(f"{m} ({why.get(m, MISSING_DEFAULT)})" for m in miss) + "**"
+
+
+def _cell_rows(e: dict) -> list[str]:
+    """Reading-copy cells of a SHAPE_CELLS entry: side, qualifying bar, verdict and its basis."""
+    cells = ((e.get("proposed") or {}).get("bars_opt") or {})
+    out = []
+    for side, c in sorted(cells.items()):
+        h = c.get("holdout") or {}
+        ev = (f"holdout {h.get('bets')} bets, ROI {_fmt(h.get('roi'))}, CI95 {h.get('ci95')}, Holm p {_fmt(h.get('p_holm'))}"
+              if h else (c.get("verdict_basis") or "-"))
+        out.append(f"{side}: bar {_fmt(c.get('valuable_th'))} ({c.get('measure')}, {c.get('mode')}) · "
+                   f"**{c.get('verdict')}** · {ev}")
+    return out
+
+
+def _to_markdown_cells(p: dict) -> str:
+    """Reading copy of a SHAPE_CELLS proposal: one qualifying bar per cell, verdicts, the basis label."""
+    b = p.get("basis") or {}
+    lines = [f"# Threshold proposal {p['proposal_id']}", "",
+             f"Created {p['created_at']} for {p['month']} · status **{p['status']}** · "
+             f"proposal_hash `{p['proposal_hash']}`", ""]
+    if b:
+        lines += [f"**Evidence basis: {b.get('label')}.** {b.get('note', '')}", ""]
+    lines += ["Nothing here is live. Production keeps serving the current bars until the owner approves entries in "
+              "`config/threshold_approvals.json` and `python -m src.threshold_apply` applies them.", "",
+              f"Deployed env: `{p.get('deployed_env')}` · candidates for: "
+              f"{', '.join(p['markets_with_candidates']) or 'none'}" + _missing_md(p), "",
+              "A tip must clear the cell's ONE qualifying bar. Verdict = the owner's strict rule on the live Clean "
+              "Record holdout (PROVEN needs >= 150 holdout bets, Holm-adjusted p < 0.025 and CI95 above 0); "
+              "NO_VERDICT = no holdout bet for the cell yet.", ""]
+    serving = [e for e in p["entries"] if e.get("serves_change")]
+    other = [e for e in p["entries"] if not e.get("serves_change")]
+    for title, rows in (("Entries that change what production serves", serving),
+                        ("Entries that change only stored fields (served bar unchanged)", other)):
+        lines += [f"## {title} ({len(rows)})", ""]
+        if not rows:
+            lines += ["none", ""]
+            continue
+        lines += ["| entry | change | qualifying bar now | if approved | cells | entry_hash |", "|" + "---|" * 6]
+        for e in rows:
+            sn, sp = e.get("served_now") or {}, e.get("served_if_approved") or {}
+            lines.append(f"| `{e['entry_id']}` | {e['change']} | {_fmt(sn.get('valuable'))} | {_fmt(sp.get('valuable'))} "
+                         f"| {'<br>'.join(_cell_rows(e)) or '-'} | `{e['entry_hash'][:16]}` |")
+        lines.append("")
+    path = p.get("_path") or f"output/threshold_proposals/{p['month']}.json"
+    lines += ["## How to approve", "",
+              f"Add an object to `approvals` in `config/threshold_approvals.json` (ids and hashes copied from `{path}`; "
+              "never type a bar):", "", "```json",
+              json.dumps({"proposal_id": p["proposal_id"], "proposal_hash": p["proposal_hash"],
+                          "approved_by": "<owner name>", "approved_at": "<UTC timestamp>",
+                          "entries": [{"entry_id": e["entry_id"], "entry_hash": e["entry_hash"]}
+                                      for e in serving[:2]]}, indent=2),
+              "```", "", f"then `python -m src.threshold_apply --proposal {path}` (add `--dry-run` first).", ""]
+    return "\n".join(lines)
+
+
 def to_markdown(p: dict) -> str:
+    if p.get("shape") == SHAPE_CELLS:
+        return _to_markdown_cells(p)
     # Tier words are the owner's display labels (src/tier_labels.py, 2026-10-26); the JSON proposal,
     # its hashes and the approval entries keep the internal codes (sniper / marksman).
     from src.tier_labels import GAP_EXPLAINER, GLOSSARY, TIER_LABEL
@@ -304,8 +385,7 @@ def to_markdown(p: dict) -> str:
              "approves entries in `config/threshold_approvals.json` and `python -m src.threshold_apply` "
              "applies them.", "",
              f"Deployed env: `{p.get('deployed_env')}` · candidates for: {', '.join(p['markets_with_candidates']) or 'none'}"
-             + (f" · **missing (job failed or timed out): {', '.join(p['markets_missing'])}**"
-                if p.get("markets_missing") else ""), "",
+             + _missing_md(p), "",
              f"Rule: {p['approval_rule']}", "",
              f"{GAP_EXPLAINER} {GLOSSARY}", ""]
     serving = [e for e in p["entries"] if e.get("serves_change")]
@@ -373,7 +453,8 @@ def write_proposal(p: dict, out_dir: Path | None = None) -> Path:
                              "oos_matchdays": (e.get("evidence") or {}).get("oos_matchdays"),
                              "roi_oos": (e.get("evidence") or {}).get("roi_oos"),
                              "oos_roi_ci95": (e.get("evidence") or {}).get("oos_roi_ci95")} for e in serving],
-        "markets_missing": p.get("markets_missing")}, indent=1, ensure_ascii=False, default=str) + "\n")
+        "markets_missing": p.get("markets_missing"), "markets_missing_reasons": p.get("markets_missing_reasons"),
+        "basis": p.get("basis"), "shape": p.get("shape")}, indent=1, ensure_ascii=False, default=str) + "\n")
     return path
 
 
