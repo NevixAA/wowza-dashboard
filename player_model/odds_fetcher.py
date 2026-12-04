@@ -443,7 +443,7 @@ def pairs_for_fixture(fixture_pairs: dict, match_date, match) -> dict[str, list[
     return out
 
 
-def _append_quotes(quotes: list[dict]) -> None:
+def _append_quotes(quotes: list[dict], now=None) -> None:
     """Per-book, both-sides prop quotes -> output/prop_quotes/<YYYY-MM-DD>.csv (DAY of capture).
 
     A LOGGING HOOK ONLY (2026-10-14, owner-approved): nothing in v9 reads these files, tip prices
@@ -453,12 +453,13 @@ def _append_quotes(quotes: list[dict]) -> None:
     DAILY, not monthly (2026-10-22): a monthly file still reached 16 MB and was re-stored whole
     by git on every run (75x/week). Only today's file is rewritten now; earlier days are frozen.
     "First time seen" is checked against the previous _QUOTES_LOOKBACK_DAYS day-files (and any
-    legacy monthly file), which covers a fixture's whole pre-match quoting window."""
+    legacy monthly file), which covers a fixture's whole pre-match quoting window. `now` (optional, a UTC
+    datetime) pins the capture instant; None = the current UTC time."""
     if not quotes:
         return
     import pandas as pd
     from datetime import datetime, timedelta, timezone
-    now = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc) if now is None else now
     df = pd.DataFrame(quotes)
     df["snapshot_ts"] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     df = df.reindex(columns=["snapshot_ts", *_QUOTE_KEY, "source"])
