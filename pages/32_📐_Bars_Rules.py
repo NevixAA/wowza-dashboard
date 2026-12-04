@@ -51,6 +51,23 @@ D = {k: v[0] for k, v in DOCS.items()}
 tab_bars, tab_rules, tab_tiers, tab_props = st.tabs(["Bars in force", "Rules", "Tiers per league", "Props"])
 
 with tab_bars:
+    from dashboard_data import production_view as PVW
+    _pending = PVW.pending_proposals()
+    ui.section_header("Proposals awaiting the owner",
+                      "Not live: nothing here serves until the owner approves entries in "
+                      "config/threshold_approvals.json and src/threshold_apply applies them. One-off studies write "
+                      "their own folder under output/threshold_proposals/.")
+    if not _pending:
+        ui.empty_state("NO_DATA", "No proposal is waiting for the owner.")
+    else:
+        ui.compact_table(PVW.pending_frame(_pending), {"Read": ui.text_col("Read", width="large")})
+        for _tp in _pending:
+            _rv = PVW.review_frame(_tp)
+            if not _rv.empty:
+                with st.expander(f"{_tp['proposal_id']} · per-cell review (state {_tp['state']})", expanded=True):
+                    ui.compact_table(_rv)
+                    st.caption("WF and study numbers are BACKTEST and prove nothing; live = Clean Record TOP-3 "
+                               "picks. Bars are edge / EV rules, not prices.")
     if BARS is None:
         ui.empty_state("ERROR", "; ".join(PROBLEMS) + ". Nothing is shown in its place.")
     else:

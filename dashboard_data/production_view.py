@@ -132,3 +132,64 @@ def monthly_bars_proposal(latest: Path | None = None, approvals: Path | None = N
         "Qualifying bar if approved": (c.get("served_if_approved") or {}).get("valuable")}
         for c in tp.get("serving_changes") or []])
     return {**tp, "rows": rows, "basis_label": (tp.get("basis") or {}).get("label")}
+
+
+def pending_proposals(proposal_dir: Path | None = None, approvals: Path | None = None,
+                      applied: Path | None = None) -> list[dict]:
+    """Every threshold proposal still waiting for the owner. Read from the main pointer
+    output/threshold_proposals/latest.json AND each folder's <folder>/latest.json: a one-off study (e.g. the EFL
+    re-measure, bars_efl_1202) writes its own folder and never moves the main pointer, so the main card alone would
+    not show it. Pending = state AWAITING_OWNER (no approval and no applied history names it). Newest first; one row
+    per proposal id; 'folder' is '' for the main pointer."""
+    d = Path(proposal_dir) if proposal_dir is not None else PROPOSAL_LATEST.parent
+    paths = [d / "latest.json"] + sorted(p for p in d.glob("*/latest.json") if p.parent.name != "candidates")
+    out, seen = [], set()
+    for p in paths:
+        if not p.exists():
+            continue
+        tp = threshold_proposal(p, approvals, applied)
+        if not tp or tp["state"] != "AWAITING_OWNER" or tp["proposal_id"] in seen:
+            continue
+        seen.add(tp["proposal_id"])
+        out.append(tp | {"folder": "" if p.parent == d else p.parent.name})
+    return sorted(out, key=lambda x: str(x.get("created_at") or ""), reverse=True)
+
+
+def _pct(x) -> str:
+    return "–" if x is None else f"{float(x) * 100:+.1f}"
+
+
+def _ci(c) -> str:
+    return "–" if not c or c[0] is None or c[1] is None else f"[{float(c[0]) * 100:+.1f}, {float(c[1]) * 100:+.1f}]"
+
+
+def review_frame(tp: dict) -> pd.DataFrame:
+    """A pending proposal's per-cell review (latest.json 'cell_review', written by a one-off study): action, bar,
+    BACKTEST walk-forward / study n and ROI with 95% CI, LIVE Clean Record picks, verdict. Empty when the proposal
+    carries no review. Bars are edge / EV rules; no price, odds or bookmaker field is read."""
+    cols = ["League", "Cell", "Action", "Bar now", "Bar proposed", "WF n (backtest)", "WF ROI %", "WF ROI 95% CI",
+            "Study n (backtest)", "Live settled", "Live won", "Live ROI %", "Live ROI 95% CI", "Verdict", "Entry"]
+
+    def n(v):
+        return "–" if v is None else str(v)
+    rows = [{"League": r.get("league"), "Cell": r.get("cell"), "Action": r.get("action"),
+             "Bar now": r.get("bar_served_text") or "–", "Bar proposed": r.get("bar_proposed_text") or "–",
+             "WF n (backtest)": n(r.get("wf_bets")), "WF ROI %": _pct(r.get("wf_roi")),
+             "WF ROI 95% CI": _ci(r.get("wf_ci95")), "Study n (backtest)": n(r.get("study_bets")),
+             "Live settled": n(r.get("live_settled")), "Live won": n(r.get("live_won")),
+             "Live ROI %": _pct(r.get("live_roi")), "Live ROI 95% CI": _ci(r.get("live_ci95")),
+             "Verdict": r.get("verdict") or "–", "Entry": r.get("entry_id") or "–"}
+            for r in (tp.get("cell_review") or [])]
+    return pd.DataFrame(rows, columns=cols)
+
+
+def pending_frame(pending: list[dict]) -> pd.DataFrame:
+    """One row per pending proposal: id, folder, created, state, entries, cells that change, where to read it."""
+    cols = ["Proposal", "Folder", "Created", "State", "Entries", "Cells that change", "Read"]
+    rows = [{"Proposal": t.get("proposal_id"), "Folder": t.get("folder") or "(main)",
+             "Created": str(t.get("created_at") or "–")[:16].replace("T", " "), "State": t.get("state"),
+             "Entries": "–" if t.get("n_entries") is None else str(t["n_entries"]),
+             "Cells that change": str(t["n_cell_changes"]) if t.get("n_cell_changes") is not None else
+             ("–" if t.get("n_serving_changes") is None else str(t["n_serving_changes"])),
+             "Read": t.get("summary_md") or "–"} for t in pending]
+    return pd.DataFrame(rows, columns=cols)

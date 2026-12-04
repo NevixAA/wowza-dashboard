@@ -29,7 +29,8 @@ APPLIED = ROOT / "config" / "threshold_applied.json"
 TIERS = ROOT / "config" / "top3_tiers_p11.json"
 PROTOCOL = ROOT / "config" / "p11_bars_tiers_protocol_v3.json"
 ADDENDA = ("config/p11_bars_tiers_protocol_v3_addendum_d1.json", "config/p11_bars_tiers_protocol_v3_addendum_median.json",
-           "config/p11_bars_tiers_protocol_v3_addendum_median_a.json")
+           "config/p11_bars_tiers_protocol_v3_addendum_median_a.json",
+           "config/p11_bars_tiers_protocol_v3_addendum_efl_1202.json")
 DROUGHT = ROOT / "output" / "stake_drought.json"
 PROPS_CFG = ROOT / "config" / "props_top3.json"
 MISSING = "–"

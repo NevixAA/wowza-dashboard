@@ -23,6 +23,7 @@ __pycache__/
 /config/model_release_registry.json
 /config/p11_bars_tiers_protocol_v3.json
 /config/p11_bars_tiers_protocol_v3_addendum_d1.json
+/config/p11_bars_tiers_protocol_v3_addendum_efl_1202.json
 /config/p11_bars_tiers_protocol_v3_addendum_median.json
 /config/p11_bars_tiers_protocol_v3_addendum_median_a.json
 /config/plan_b_steps.json

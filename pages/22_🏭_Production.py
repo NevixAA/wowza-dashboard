@@ -76,6 +76,19 @@ if _mp:
         with st.expander("Monthly re-measure: proposed bar changes"):
             ui.dataframe(_mp["rows"], hide_index=True, width="stretch")
 
+# ── other proposals awaiting the owner (one-off studies write their own folder, never the main pointer) ──
+_shown = {x.get("proposal_id") for x in (_tp, _mp) if x}
+for _op in production_view.pending_proposals():
+    if _op["proposal_id"] in _shown:
+        continue
+    st.info(f"**Threshold proposal {_op['proposal_id']}** ({_op.get('created_at', '?')}, "
+            f"`output/threshold_proposals/{_op['folder']}/`) — state **{_op['state']}**. Nothing is live until the "
+            f"owner approves entries in `config/threshold_approvals.json`. Read `{_op.get('summary_md')}`.")
+    _rv = production_view.review_frame(_op)
+    if not _rv.empty:
+        with st.expander(f"{_op['proposal_id']} per-cell review"):
+            ui.dataframe(_rv, hide_index=True, width="stretch")
+
 # ── stake plan ─────────────────────────────────────────────────────────────────────────────────
 ui.section_header("Current bets and stakes")
 if _fstate != "FRESH":                     # the header chip states freshness; the long banner only when not fresh
