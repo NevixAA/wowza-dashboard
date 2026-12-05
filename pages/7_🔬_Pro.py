@@ -8,9 +8,11 @@ register of results that turned out to be wrong — was invisible unless you ope
 WHAT IT IS NOT. Pro does not stake and does not write into v9. Its numbers are evidence about the
 system, not returns from it. The banner says so at the top and the page never prints a P/L.
 
-Visual redesign 2026-10-25 (stage 3, nav label "Research"): page header with the RESEARCH state and the
-research index's freshness; an evidence strip (forward tests, Price Trader, champions, tips sent) before the
-tabs; every finding as a card with its n / evidence kind; the VALUABLE heatmap in the shared altair grammar.
+Visual redesign 2026-10-25 (stage 3, nav label "Research"): page header with the RESEARCH state; an evidence strip (forward tests, Price Trader, champions, tips sent) before the
+tabs; every finding as a card with its n / evidence kind.
+LIVE PROOF ONLY (owner 2026-12-04): the pure-backtest tabs (Small gap research, Team studies, Latest findings)
+are removed - backtests prove nothing. The live-forward outputs (Forward tests, Price Trader, Model champions)
+come from the server jobs via the pro-outputs manifest.
 SPEED: every Pro read is made concurrently (dashboard_data/research_view.load_all) and cached for five
 minutes — the page measured ~25-37 s cold over HTTP with the reads made one after another. Same calls,
 same values. PRESENTATION ONLY.
@@ -27,7 +29,7 @@ from dashboard_access import require as _require_tier  # noqa: E402
 _require_tier("admin")  # tier guard (dashboard_access.PAGES), 2026-10-18
 
 import dashboard_ui as ui  # noqa: E402
-from src.tier_labels import PAPER_TIER_LABEL, TIER_LABEL  # noqa: E402
+from src.tier_labels import TIER_LABEL  # noqa: E402
 from dashboard_data import pro  # noqa: E402
 from src import units as U  # noqa: E402
 from dashboard_data import research_view as V  # noqa: E402
@@ -45,34 +47,6 @@ def _dash(v, fmt: str = "{}") -> str:
     return "—" if v is None else fmt.format(v)
 
 
-def _band_line(eb: pd.DataFrame, fb: pd.DataFrame) -> str:
-    """O/U 2.5 raw-edge bands (pooled over model types) and BTTS fair-edge 4–8% by model, from Pro's
-    valuable_edge_bands.csv / valuable_fair_edge_bands.csv. '—' when a file or band is absent."""
-    def _pool(d):
-        d = d[d["N"] > 0]
-        n = int(d["N"].sum())
-        if not n:
-            return "—"
-        roi = 100.0 * float(pd.to_numeric(d["PnL"], errors="coerce").sum()) / n
-        cn = pd.to_numeric(d["CLV_n"], errors="coerce").fillna(0)
-        clv = (float((pd.to_numeric(d["CLV_pct"], errors="coerce") * cn).sum() / cn.sum())
-               if cn.sum() else None)
-        return f"**{roi:+.1f}%** (n {n}, CLV {_dash(clv, '{:+.2f}')})"
-    parts = []
-    if not eb.empty and {"edge_type", "kind", "band", "market"}.issubset(eb.columns):
-        ou = eb[(eb.edge_type == "raw_edge") & (eb.kind == "aggregate") & (eb.market == "over25")]
-        parts.append(" · ".join(f"{b.replace('-', '–')}%: {_pool(ou[ou.band == b])}" for b in ("3-4", "4-6", "6-8")))
-    else:
-        parts.append("O/U 2.5 edge bands: —")
-    if not fb.empty and {"kind", "band", "market", "model_type"}.issubset(fb.columns):
-        bt = fb[(fb.kind == "aggregate") & (fb.band == "4-8") & (fb.market == "btts")]
-        parts.append("BTTS fair edge 4–8%: " + ", ".join(
-            f"{m.replace('_', '-')} {_pool(bt[bt.model_type == m])}" for m in ("new_format", "standard")))
-    else:
-        parts.append("BTTS fair edge 4–8%: —")
-    return " — ".join(parts)
-
-
 @st.cache_data(ttl=300, show_spinner="Reading Pro…")
 def _load() -> dict:
     return V.load_all(pro)
@@ -84,10 +58,7 @@ if not pro.available():
     st.stop()
 
 P = _load()
-ri = P["research_index"] or {}
-_rif = ri.get("freshness")
-ui.page_header(_TITLE, _SUB, eyebrow_text=_EYEBROW,
-               freshness=_STATE + (" " + ui.freshness_badge(_rif.state, f"research index · {_rif.label}") if _rif else ""))
+ui.page_header(_TITLE, _SUB, eyebrow_text=_EYEBROW, freshness=_STATE)
 
 contract = P["system_contract"]
 if contract:
@@ -125,15 +96,14 @@ ui.research_card(title="1X2 tips sent", label="Hit rate", value=ui.pct(_h1.get("
                              ("ROI", ui.pct(_h1.get("roi")) if _h1.get("settled") else "—")],
                  state="RESEARCH", n=_h1.get("settled") if _h1.get("settled") else None, container=s2[1])
 
-(tab_latest, tab_champ, tab_trader, tab_valuable, tab_forward, tab_learn, tab_tips, tab_studies, tab_store, tab_gov,
- tab_health) = st.tabs(
-    ["Latest findings", "Model champions", "Price Trader", f"{PAPER_TIER_LABEL} research", "Forward tests", "Does it learn?",
-     "Tips sent (1X2 · Bet Builder)", "Team studies", "Canonical store", "Governance", "Health"])
+(tab_champ, tab_trader, tab_forward, tab_learn, tab_tips, tab_store, tab_gov, tab_health) = st.tabs(
+    ["Model champions", "Price Trader", "Forward tests", "Does it learn?", "Tips sent (1X2 · Bet Builder)",
+     "Canonical store", "Governance", "Health"])
 
 # ── Frozen candidate forward tests (P1-4, 2026-10-22) - three windows NEVER mixed ─────────────────
 with tab_forward:
     if not cf:
-        ui.empty_state("NO_DATA", "No forward-test progress yet — Pro writes it daily (pro_valuable_shadow.yml).")
+        ui.empty_state("NO_DATA", "No forward-test progress yet — the server job candidate_forward writes it daily.")
     else:
         st.markdown(f"**{len(cf.get('hypotheses', []))} frozen candidate gates** (registry frozen 2026-10-20, forward "
                     f"start {str(cf.get('forward_start'))[:10]}). Only TRUE FORWARD rows can pass or fail a test. "
@@ -144,56 +114,11 @@ with tab_forward:
             for col, h in zip(st.columns(2), hyps[i:i + 2]):
                 V.forward_card(h, container=col)
 
-# ── VALUABLE deep dive (owner brief 2026-10-20) — READ-ONLY research, selection logic untouched ─────
-with tab_valuable:
-    vd = P["valuable"] or {}
-    sm = vd.get("valuable_summary", pd.DataFrame())
-    if sm.empty:
-        ui.empty_state("NO_DATA", f"No {PAPER_TIER_LABEL} deep dive yet — Pro writes `output/valuable_deep_dive/` (src/studies/valuable).")
-    else:
-        st.markdown(
-            f"**Research only — nothing here changes which tips are sent.** {PAPER_TIER_LABEL} is not one region: on O/U 2.5 "
-            "the size of the edge does not predict results; on BTTS it does, and 4–8% is the one band that held up "
-            "out of sample. Seven hypotheses are frozen and tested from 21 Oct on a shadow of every candidate.")
-        val = sm[sm.tier == "VALUABLE"]
-        pooled = val[val.market.str.startswith("ALL")].set_index("window")
-        c = st.columns(3)
-        for col, (w, lab) in zip(c, (("last14", "Last 14 days"), ("last30", "Last 30 days"), ("since_aug26", "Since 26 Aug"))):
-            if w in pooled.index:
-                r = pooled.loc[w]
-                ui.metric_card(lab, f"{r.ROI_pct:+.1f}%", title=f"{PAPER_TIER_LABEL} · pooled ROI", delta_color="off",
-                               delta=f"n {int(r.N)} · 90% CI {r.ROI_ci90_lo:+.0f}..{r.ROI_ci90_hi:+.0f}",
-                               supporting=[("CLV %", f"{r.CLV_pct}" if "CLV_pct" in r.index else "—")],
-                               status=ui.status_chip("PAPER", label="PAPER · NEVER STAKED"), n=int(r.N), container=col)
-        st.caption("Pooled across markets, as the owner audit counts it. By market below.")
-        ui.table(val[~val.market.str.startswith("ALL")][["window", "market", "N", "ROI_pct", "ROI_ci90_lo", "ROI_ci90_hi", "CLV_pct"]]
-                 .rename(columns={"ROI_pct": "ROI %", "ROI_ci90_lo": "CI low", "ROI_ci90_hi": "CI high", "CLV_pct": "CLV %"}))
-        ui.section_header(f"Edge bands (O/U 2.5 {PAPER_TIER_LABEL} since 26 Aug)", container=st)
-        # Computed from Pro's band files on every render (was hand-typed from one run and went stale).
-        fb = vd.get("valuable_fair_edge_bands", pd.DataFrame())
-        st.markdown(_band_line(vd.get("valuable_edge_bands", pd.DataFrame()), fb))
-        if not fb.empty:
-            with st.expander("Fair-edge bands (two-sided de-vig)"):
-                ui.table(fb[(fb.kind == "aggregate") & (fb.N > 0)][["band", "market", "model_type", "N", "ROI_pct", "ROI_ci90_lo",
-                                                                     "ROI_ci90_hi", "CLV_pct"]])
-        lm = vd.get("valuable_league_market", pd.DataFrame())
-        if not lm.empty:
-            ui.section_header(f"League × market heatmap (shrunk ROI, {PAPER_TIER_LABEL}, all live history)", container=st)
-            hd = V.valuable_heat_frame(lm)
-            if not hd.empty:
-                st.altair_chart(V.valuable_heatmap(hd), width="stretch")
-            st.caption("Cells with ≥10 settled tips, shrunk toward their tier × market × model average. "
-                       "No cell survives multiple-testing control (best q 0.61).")
-        sh = vd.get("shadow_live") or vd.get("shadow") or {}
-        st.caption(f"Low-edge shadow (every candidate incl. below the floor, never bet): "
-                   f"{_dash(sh.get('rows'))} rows · {_dash(sh.get('settled'))} settled · status "
-                   f"{(vd.get('shadow') or {}).get('status', '?')}")
-
 # ── Price Trader research lab (owner brief 2026-10-19) — PAPER / SHADOW only ────────────────────
 with tab_trader:
     v = _v
     if not v:
-        ui.empty_state("NO_DATA", "No Price Trader v2 verdict yet — Pro writes it daily (pro_price_trader.yml).")
+        ui.empty_state("NO_DATA", "No Price Trader v2 verdict yet — the server job price_trader writes it daily.")
     else:
         state = v.get("EVIDENCE_STATE", "?")
         st.markdown(V.trader_chip(state) + " " + ui.status_chip("SHADOW", label="PAPER / SHADOW ONLY"))
@@ -297,28 +222,6 @@ with tab_champ:
         if len(df):
             with st.expander(title):
                 ui.table(df)
-
-# ── every study's latest verdict, newest first (Pro output/research_index.json) ──────────────
-with tab_latest:
-    if not ri.get("items"):
-        ui.empty_state("NO_DATA", "No research index yet — Pro writes `output/research_index.json` after each study run.")
-    else:
-        st.markdown(
-            "**What Pro has learned, newest first.** Each line is read from the study's own verdict file, "
-            "rebuilt after every run — when a study learns something new, it appears here by itself.")
-        st.markdown(
-            "**Two results that look like they contradict each other, and don't:** for **team** markets "
-            "(O/U, BTTS) the model adds nothing once the bookmaker's price is known (Team studies tab, Market Lab "
-            "page). For **player props** Player V3 *does* add a little to the price — but only in accuracy; no bet has "
-            "yet shown a profit, so props stay paper. Both are true; they are different markets.")
-        for it in ri["items"]:
-            with st.expander(f"**{it['title']}** — {it.get('status')}", expanded=False):
-                st.caption(f"area: {it.get('area')} · study run: {it.get('date') or '?'}")
-                key = it.get("key") or {}
-                if key:
-                    ui.table(pd.DataFrame([{"item": k, "value": str(v)} for k, v in key.items()]))
-                if it.get("report_url"):
-                    st.markdown(f"[Full report]({it['report_url']})")
 
 # ── the load-bearing positive result ──────────────────────────────────────────────────────────
 with tab_learn:
@@ -529,67 +432,3 @@ with tab_tips:
                        "the hit rate. No bookmaker builder price is recorded, so builder P/L cannot be measured.")
         else:
             ui.empty_state("NO_DATA", "No fully graded combos yet.")
-
-# ── the October 2026 upgrade studies (src/studies) ───────────────────────────────────────────
-with tab_studies:
-    S = P["studies"] or {}
-    if not any(S.values()):
-        ui.empty_state("NO_DATA", "No studies yet — `pro_studies.yml` writes them daily.")
-    else:
-        st.caption("Research only, TEAM markets. Refreshed daily. Full write-up: `output/studies/REPORT.md` in Pro. "
-                   "Player, calibration and price-trading studies are on the Latest findings tab.")
-        ab = S.get("argentina_btts") or {}
-        if ab:
-            ui.section_header("1 · Argentina BTTS — model, league, bookmaker, or luck?", container=st)
-            rates = ab.get("btts_rate_all_matches", {})
-            t = ab.get("tip_period", {})
-            reg = (ab.get("regime_by_period") or {}).get("2026 since Aug 10 (tip period)", {})
-            bb = t.get("B_blind_yes_all", {})
-            c = st.columns(2)
-            ui.metric_card("Wowza picks minus the rest", ui.pct(t.get("A_minus_not_selected_roi")), title="Selection skill",
-                           supporting=[("Blind YES, every match", ui.pct(bb.get("roi"))), ("n", f"n {bb.get('n')}")],
-                           status=ui.status_chip("NO_DATA", label="RANGE INCLUDES ZERO", tone="NEUTRAL")
-                           if (t.get("A_minus_not_selected_ci90") or [0])[0] < 0 else "", container=c[0])
-            ui.metric_card("BTTS rate 2025", ui.pct(rates.get("2025", {}).get("rate")), title="League regime",
-                           supporting=[("Since 10 Aug", f"since 10 Aug: {ui.pct(rates.get('2026 since Aug 10', {}).get('rate'))}"),
-                                       ("Price implied", ui.pct(reg.get("bet365_fair_yes_close"))),
-                                       ("Realised", f"realised {ui.pct(reg.get('btts_rate'))} · gap {reg.get('gap_pp')} pts")],
-                           container=c[1])
-            st.markdown("**Reading:** the profit is a league scoring regime the market prices slowly, not model "
-                        "selection. If the league calms down, the edge goes.")
-        ch = S.get("ou_challenger") or {}
-        if ch.get("probabilistic_oos"):
-            ui.section_header("2 · O/U 2.5 — v9 vs the market-anchored challenger", container=st)
-            tv, tc = ch["tips_at_5pct_edge"]["v9"], ch["tips_at_5pct_edge"]["challenger"]
-            w = ch.get("current_weights", {})
-            c = st.columns(2)
-            ui.metric_card("v9 result", (U.fmt(tv["units"]) if tv.get("units") is not None else "—"), title="v9 tips at a 5% edge",
-                           supporting=[("Tips", str(tv.get("n"))), ("UNDER share", f"{ui.pct(tv.get('under_share'))} UNDER"),
-                                       ("ROI", f"ROI {ui.pct(tv.get('roi'))}")],
-                           n=tv.get("n"), container=c[0])
-            ui.metric_card("Challenger tips", str(tc.get("n")), title="Anchored on the market",
-                           supporting=[("Model weight", str(w.get("c_model"))),
-                                       ("Unconstrained", f"unconstrained {w.get('c_model_unconstrained')}")],
-                           container=c[1])
-            st.markdown("**Reading:** v9's O/U probability is squashed near 52%, so 'UNDER edges' are matches the "
-                        "market rates high-scoring — and the market is right. Owner decision 2026-10-08: wait 2–3 weeks "
-                        "of the challenger's forward record before any change to v9.")
-        ou = S.get("ou_studies") or {}
-        if ou.get("residual"):
-            ui.section_header("3 · Does the model add anything once the price is known?", container=st)
-            rows = [{"Market": m, "Track": tr, "n": x.get("n"), "Δ log loss (out of sample)": x.get("oos_delta_logloss"),
-                     "90% range": str(x.get("oos_delta_logloss_ci90")), "Verdict": x.get("verdict")}
-                    for m, by in ou["residual"].items() for tr, x in by.items() if x.get("n_oos")]
-            ui.table(pd.DataFrame(rows))
-            st.caption("Negative Δ = adding the model improved the forecast. None does — on these TEAM markets. "
-                       "Player props are different: see Player Model V3 on the Latest findings tab.")
-        ev = S.get("evidence") or {}
-        if ev.get("cells"):
-            ui.section_header("4 · Which league × market has earned money?", container=st)
-            st.caption(f"{ev.get('n_cells_searched')} cells tested · reality-check p for the best cell "
-                       f"{ev.get('reality_check_p_best_cell')} · gates: n ≥ 150, P(edge>0) ≥ 0.80, FDR q ≤ 0.10")
-            rows = [{"League": c["league"], "Market": c["market"], "n": c["n"], "Raw ROI": c["roi"],
-                     "Shrunk ROI": c.get("posterior_mean"), "P(edge>0)": c.get("p_edge_gt_0"),
-                     "FDR q": c.get("q_bh"), "Recommendation": c.get("recommendation")}
-                    for c in ev["cells"] if c.get("testable")]
-            ui.table(pd.DataFrame(rows))

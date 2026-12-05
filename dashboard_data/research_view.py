@@ -2,8 +2,8 @@
 
 PRESENTATION ONLY. The page reads exactly the Pro adapter calls it read before (dashboard_data.pro); this
 module arranges them: the evidence strip at the top, one card per frozen forward test with its TRUE
-FORWARD evidence badge, the Price Trader state as a chip, and the VALUABLE league x market heatmap in the
-shared altair grammar (it was the one chart on the page drawn outside it).
+FORWARD evidence badge and the Price Trader state as a chip. The VALUABLE heatmap went with its backtest tab
+(owner 2026-12-04: backtests prove nothing).
 
 SPEED, NOT VALUES. Over HTTP every Pro call is one or more sequential network round trips (raw files +
 GitHub contents-API listings), which is why the page measured ~25-37 s cold. `load_all` makes the SAME
@@ -15,15 +15,15 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 
-import pandas as pd
 import streamlit as st
 
 import dashboard_ui as ui
 from src.tier_labels import TIER_LABEL
 
 #: every Pro adapter the page reads (name -> attribute on dashboard_data.pro)
-CALLS = ("system_contract", "candidate_forward", "valuable", "price_trader", "model_lineage", "research_index",
-         "shadow_learning", "canonical_stores", "health_artifacts", "tip_scoreboard", "studies")
+#: LIVE PROOF ONLY (owner 2026-12-04): valuable, studies and research_index (pure backtests) are no longer read.
+CALLS = ("system_contract", "candidate_forward", "price_trader", "model_lineage",
+         "shadow_learning", "canonical_stores", "health_artifacts", "tip_scoreboard")
 
 
 def load_all(pro, max_workers: int = 8) -> dict:
@@ -86,33 +86,3 @@ _TRADER_TONE = {"COLLECTING": ("ACCRUING", "WARNING"), "PRICE_SIGNAL": ("PASS", 
 def trader_chip(state: str) -> str:
     key, tone = _TRADER_TONE.get(str(state), ("UNKNOWN", "NEUTRAL"))
     return ui.status_chip(key, label=str(state).replace("_", " "), tone=tone)
-
-
-# ── VALUABLE heatmap ─────────────────────────────────────────────────────────────────────────────
-def valuable_heat_frame(lm: pd.DataFrame) -> pd.DataFrame:
-    """The cells the page drew before: league x market, N >= 10, shrunk ROI % (pivot mean, same as before)."""
-    h = lm[lm.N >= 10].pivot_table(index="league", columns="market", values="ROI_shrunk_pct")
-    if h.empty:
-        return pd.DataFrame(columns=["league", "market", "ROI_shrunk_pct"])
-    long = h.stack().rename("ROI_shrunk_pct").reset_index().dropna(subset=["ROI_shrunk_pct"])   # empty cell = no cell
-    n = lm[lm.N >= 10].groupby(["league", "market"])["N"].sum().rename("N").reset_index()
-    return long.merge(n, on=["league", "market"], how="left")
-
-
-def valuable_heatmap(d: pd.DataFrame):
-    """Diverging around zero on the polarity tokens, the value printed in every cell, n in the tooltip."""
-    import altair as alt
-    t = ui.tokens()
-    pos, neg = ui.polarity()
-    lim = float(max(abs(d["ROI_shrunk_pct"].min()), abs(d["ROI_shrunk_pct"].max()), 1.0))
-    axis = dict(labelColor=t["TEXT_MUTED"], titleColor=t["TEXT_MUTED"], domainColor=t["BORDER"], tickColor=t["BORDER"])
-    base = alt.Chart(d).encode(x=alt.X("market:N", title=None, axis=alt.Axis(labelAngle=0, **axis)),
-                               y=alt.Y("league:N", title=None, axis=alt.Axis(**axis)))
-    rect = base.mark_rect().encode(
-        color=alt.Color("ROI_shrunk_pct:Q", title="shrunk ROI %",
-                        scale=alt.Scale(domain=[-lim, 0, lim], range=[neg, t["SURFACE_MUTED"], pos])),
-        tooltip=[alt.Tooltip("league:N"), alt.Tooltip("market:N"),
-                 alt.Tooltip("ROI_shrunk_pct:Q", title="shrunk ROI %", format="+.1f"),
-                 alt.Tooltip("N:Q", title="n", format=",")])
-    text = base.mark_text(color=t["TEXT_PRIMARY"]).encode(text=alt.Text("ROI_shrunk_pct:Q", format=".0f"))
-    return (rect + text).properties(height=max(320, 26 * d["league"].nunique()))
