@@ -140,6 +140,7 @@ import logging
 from collections import Counter
 import math
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -1140,11 +1141,83 @@ def _af_fixture_id(r) -> str:
     return c[3:] if c.lower().startswith("af:") and c[3:].strip() else str(r.get("fixture_id") or "")
 
 
+#: tip-truth corrections (output/corrections/tip_truth_corrections.csv) that keep a pick on a PROVEN real fixture
+#: other than the one its frozen row names. The owner_action carries "canonical match af:<id>"; the settler then
+#: applies the 48 h rule and grades on that API-Football fixture only (owner 2026-12-05, DT18 Liga MX Liguilla).
+KEEP_CORRECTED = ("KEEP_FIXTURE_CORRECTED", "KEEP_KICKOFF_CORRECTED")
+_CANON_AF = re.compile(r"canonical match af:(\d+)")
+
+
+def corrected_fixtures(corr: pd.DataFrame | None, ledger: str = "top3") -> dict:
+    """{pick_id: API-Football fixture id} from the KEEP_*_CORRECTED rows of `ledger` that name one canonical match.
+    A pick whose rows name two different fixtures is left out (logged): no fixture is guessed."""
+    out: dict = {}
+    bad: set = set()
+    if corr is None or not len(corr):
+        return out
+    c = corr[(corr["ledger"].astype(str) == ledger) & corr["action"].astype(str).isin(KEEP_CORRECTED)]
+    for pid, txt in zip(c["pick_id"].astype(str), c["owner_action"].astype(str)):
+        ids = set(_CANON_AF.findall(txt))
+        if len(ids) > 1 or (ids and out.get(pid, next(iter(ids))) != next(iter(ids))):
+            bad.add(pid)
+        elif ids:
+            out[pid] = next(iter(ids))
+    for pid in bad:
+        out.pop(pid, None)
+        log.warning(f"[top3_league] correction for {pid} names more than one fixture - not applied")
+    return out
+
+
+def af_scores(paths: tuple | None = None) -> dict:
+    """{API-Football fixture id: (home_goals, away_goals, source, home_team, away_team)} - the 90-minute score of
+    finished fixtures:
+    af_results_recent (score.fulltime = regular time, also after AET / PEN) first, then af_team_cards_std (status
+    FT only: its goals include extra time). Same banks and rules as prediction_ledger_v9.TeamResults."""
+    res, std = paths or (ROOT / "output" / "af_results_recent.parquet", ROOT / "output" / "af_team_cards_std.parquet")
+    out: dict = {}
+    for path, hc, ac, ok, src in ((res, "ft_home", "ft_away", ("FT", "AET", "PEN"), "api-football-results"),
+                                  (std, "FTHG", "FTAG", ("FT",), "api-football-std-cards")):
+        if not Path(path).exists():
+            continue
+        d = pd.read_parquet(path)
+        if not {"fixture_id", "status", "home_team", "away_team", hc, ac} <= set(d.columns):
+            continue
+        d = d[d["status"].isin(ok)]
+        for f, h, a, hn, an in zip(pd.to_numeric(d["fixture_id"], errors="coerce"),
+                                   pd.to_numeric(d[hc], errors="coerce"), pd.to_numeric(d[ac], errors="coerce"),
+                                   d["home_team"].astype(str), d["away_team"].astype(str)):
+            if pd.notna(f) and pd.notna(h) and pd.notna(a):
+                out.setdefault(str(int(f)), (int(h), int(a), src, hn, an))
+    return out
+
+
+def _corrected_score(r, s) -> tuple | None:
+    """The corrected fixture's score in the PICK's home / away order, only when BOTH clubs are proven against the
+    API-Football fixture (src/fixture_identity club test), in either order; else None (stays pending). A swapped
+    order changes no TOP-3 market (O/U, BTTS, Over: all order-free); the goals are stored in the pick's order."""
+    if s is None:
+        return None
+    from src.fixture_identity import _Clubs
+    h, a, src, ah, aa = s
+    ph, pa = str(r["home_team"]), str(r["away_team"])
+    clubs = _Clubs([ph, pa, ah, aa])
+    if clubs.same(ph, ah) and clubs.same(pa, aa) and not clubs.same(ph, aa):
+        return h, a, src
+    if clubs.same(ph, aa) and clubs.same(pa, ah) and not clubs.same(ph, ah):
+        return a, h, src
+    log.warning(f"[top3_league] corrected fixture for {r['pick_id']}: clubs not proven ({ph} v {pa} / {ah} v {aa})")
+    return None
+
+
 def settle_picks(picks: pd.DataFrame, v91: pd.DataFrame | None, now: pd.Timestamp,
-                 actual=None) -> tuple[pd.DataFrame, int]:
+                 actual=None, corrected: dict | None = None,
+                 af_score: dict | None = None) -> tuple[pd.DataFrame, int]:
     """Fill grading columns of finished picks once; frozen columns are hashed before/after.
     actual (src.reschedule_void.ActualKickoffs): a pick whose API-Football fixture was played more than 48 h
-    away from the pick's kickoff is VOID (owner rule), whatever score the fixture later got."""
+    away from the pick's kickoff is VOID (owner rule), whatever score the fixture later got.
+    corrected ({pick_id: af id}, corrected_fixtures): a pick with a KEEP_*_CORRECTED row is judged on THAT fixture -
+    the 48 h rule against its actual kickoff, and graded only on its 90-minute score (af_score); without that
+    score it stays pending (never graded on the frozen row's provider event)."""
     from src import reschedule_void as RV
     from src.research.first_sight import frozen_digest
     from src.shadow_settlement import grade
@@ -1159,14 +1232,18 @@ def settle_picks(picks: pd.DataFrame, v91: pd.DataFrame | None, now: pd.Timestam
         ko = pd.to_datetime(r["kickoff_utc"], utc=True, errors="coerce")
         if pd.isna(ko) or now < ko + pd.Timedelta(minutes=LW.SETTLE_DELAY_MIN):
             continue
-        if actual is not None and RV.void_reason(r["kickoff_utc"], actual.get(_af_fixture_id(r)), now):
+        fix = (corrected or {}).get(str(r["pick_id"]))
+        if actual is not None and RV.void_reason(r["kickoff_utc"], actual.get(fix or _af_fixture_id(r)), now):
             for k, v in {"result": "VOID", "won": "", "flat_pnl": "0.0", "settle_status": "SETTLED",
                          "settled_at": stamp}.items():
                 out.iat[i, out.columns.get_loc(k)] = v
             n += 1
             continue
-        g = by_id.get(str(r["fixture_id"]).strip()) or by_key.get((str(r["match_date"])[:10], str(r["home_team"]),
-                                                                   str(r["away_team"])))
+        if fix:
+            g = _corrected_score(r, (af_score or {}).get(fix))
+        else:
+            g = by_id.get(str(r["fixture_id"]).strip()) or by_key.get((str(r["match_date"])[:10],
+                                                                       str(r["home_team"]), str(r["away_team"])))
         if g is None:
             continue
         hg, ag, _src = g
@@ -1198,8 +1275,12 @@ def settle(now=None, out_dir: Path | None = None, env: dict | None = None) -> di
     if v["ok"] is False:
         raise RuntimeError(f"top3 ledger TAMPERED ({v['reason']}) - not settling")
     from src import reschedule_void as RV
+    from src import tip_truth as TT
+    live = out_dir is None                                                        # tests: no live banks
     out, n = settle_picks(picks, LW._read(od / "v91_shadow.csv"), now,
-                          actual=RV.ActualKickoffs() if out_dir is None else None)  # tests: no live banks
+                          actual=RV.ActualKickoffs() if live else None,
+                          corrected=corrected_fixtures(TT.read_corrections(ROOT)) if live else None,
+                          af_score=af_scores() if live else None)
     if n:
         p = od / PICKS_NAME
         tmp = p.with_suffix(".csv.tmp")
