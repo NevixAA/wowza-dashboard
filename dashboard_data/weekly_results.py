@@ -14,6 +14,10 @@ RULES
   * Rates are re-derived from the stored SUMS: success = hits / settled, expected = sum of the pick probabilities /
     settled, Brier = brier_sum / settled. A rate with no settled question is None and is shown as MISSING ("–"),
     never 0.
+  * Pick vs Yes (owner 2026-12-03): "Pick success" is the side the model favoured (for rare props usually NO), so it
+    is high by construction. The Yes columns score the event itself: Yes happened = single_y_sum / single_settled,
+    Yes expected = single_p_sum / single_settled, Yes n = single_y_sum. No single question settled (0 or missing) is
+    MISSING ("–"), never 0.
 """
 from __future__ import annotations
 
@@ -29,7 +33,20 @@ GRADED = (WIN, LOSS, VOID, "PUSH", "HALF_WIN", "HALF_LOSS")
 #: never returned by any builder here (owner rule: the app shows Wowza predictions only)
 PRICE_WORDS = ("odds", "price", "bookmaker", "book")
 PICK_COLUMNS = ["League", "Tier", "Match", "Kickoff (UTC)", "Pick", "Stake", "Result", "P/L (units)"]
-RATE_COLUMNS = ["Settled", "Pending", "Success %", "Expected %", "Diff (pp)", "Brier"]
+RATE_COLUMNS = ["Settled", "Pending", "Pick success %", "Pick expected %", "Pick diff (pp)", "Brier",
+                "Yes happened %", "Yes expected %", "Yes diff (pp)", "Yes n"]
+#: the single-question (YES side) sums of the gameweek dataset (src/prediction_gw_dataset.py SUMS)
+YES_SUMS = ["single_settled", "single_p_sum", "single_y_sum"]
+PICK_YES_CAPTION = "Pick = the side the model favoured (for rare props usually NO). Yes = the event itself happened."
+#: Player props (owner 2026-12-03): a props NO is never staked or picked, it is learning data only; the goal is very
+#: selective YES picks. Props tables show the YES columns FIRST (highlighted on the page) and label the pick side.
+PROPS_MODELS = ("v9_props", "v9_props_challenger")
+YES_COLUMNS = ["Yes happened %", "Yes expected %", "Yes diff (pp)", "Yes n"]
+LEARNING = " (model learning, incl. NO side)"
+PROPS_RENAME = {"Pick success %": "Pick success %" + LEARNING, "Pick expected %": "Pick expected %" + LEARNING,
+                "Pick diff (pp)": "Pick diff (pp)" + LEARNING}
+PROPS_RATE_COLUMNS = (["Settled", "Pending"] + YES_COLUMNS
+                      + [PROPS_RENAME[c] for c in ("Pick success %", "Pick expected %", "Pick diff (pp)")] + ["Brier"])
 
 
 # ── weeks ────────────────────────────────────────────────────────────────────────────────────────
@@ -198,9 +215,15 @@ def picks_table(top3_week: pd.DataFrame, now=None, hide_upcoming: bool = False) 
 def rates(d: pd.DataFrame, by: list[str]) -> pd.DataFrame:
     """Sums per `by` and the re-derived rates (fractions; None where nothing settled)."""
     sums = ["predictions", "settled", "pending", "hits", "pick_prob_sum", "brier_sum"]
+    yes = ["yes_happened", "yes_expected", "yes_diff"]
     if d is None or d.empty:
-        return pd.DataFrame(columns=by + sums + ["versions", "success", "expected", "diff", "brier"])
+        return pd.DataFrame(columns=by + sums + YES_SUMS + ["versions", "success", "expected", "diff", "brier"] + yes)
+    # a dataset without the single-question sums keeps them missing (NaN), never 0; min_count=1 keeps an all-missing
+    # group missing too
+    d = d.assign(**{c: float("nan") for c in YES_SUMS if c not in d.columns})
     g = d.groupby(by, sort=True, dropna=False)[sums].sum().reset_index()
+    ys = d.groupby(by, sort=True, dropna=False)[YES_SUMS].sum(min_count=1).reset_index()
+    g = g.merge(ys, on=by, how="left")
     v = d.groupby(by, sort=True, dropna=False)["model_version"].nunique().reset_index(name="versions")
     g = g.merge(v, on=by, how="left")
     n = g["settled"].where(g["settled"] > 0)
@@ -208,6 +231,11 @@ def rates(d: pd.DataFrame, by: list[str]) -> pd.DataFrame:
     g["expected"] = g["pick_prob_sum"] / n
     g["diff"] = g["success"] - g["expected"]
     g["brier"] = g["brier_sum"] / n
+    ns = g["single_settled"].where(g["single_settled"] > 0)
+    g["yes_happened"] = g["single_y_sum"] / ns
+    g["yes_expected"] = g["single_p_sum"] / ns
+    g["yes_diff"] = g["yes_happened"] - g["yes_expected"]
+    g["single_y_sum"] = g["single_y_sum"].where(ns.notna())     # Yes n with nothing settled is missing, not 0
     return g
 
 
@@ -221,9 +249,27 @@ def model_label(m) -> str:
     return _labels()[0](m).split(" (")[0]
 
 
+def split_props(d: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(player-props rows, every other row) of a gameweek slice; nothing dropped."""
+    if d is None or d.empty or "model_id" not in d.columns:
+        e = pd.DataFrame(columns=list(d.columns) if d is not None else [])
+        return e, e
+    m = d["model_id"].isin(PROPS_MODELS)
+    return d[m], d[~m]
+
+
+def props_rate_table(d: pd.DataFrame, with_league: bool, settled_only: bool = False) -> pd.DataFrame:
+    """rate_table of the player-props rows with the YES columns first and the pick-side columns labelled
+    '(model learning, incl. NO side)' (owner 2026-12-03). Same figures, nothing removed."""
+    t = rate_table(split_props(d)[0], with_league, settled_only).rename(columns=PROPS_RENAME)
+    head = (["League"] if with_league else []) + ["Model", "Market"]
+    return t[head + PROPS_RATE_COLUMNS + ["Versions"]]
+
+
 def rate_table(d: pd.DataFrame, with_league: bool, settled_only: bool = False) -> pd.DataFrame:
-    """Display table: (League,) Model, Market, Settled, Pending, Success %, Expected %, Diff (pp), Brier, Versions.
-    Rates as text with one decimal (Brier three); a rate with nothing settled is '–'."""
+    """Display table: (League,) Model, Market, Settled, Pending, Pick success %, Pick expected %, Pick diff (pp),
+    Brier, Yes happened %, Yes expected %, Yes diff (pp), Yes n, Versions. Rates as text with one decimal (Brier
+    three); a rate with nothing settled is '–' (the Yes columns: nothing single-settled)."""
     by = (["league"] if with_league else []) + ["model_id", "market"]
     g = rates(d, by)
     if settled_only:
@@ -237,10 +283,14 @@ def rate_table(d: pd.DataFrame, with_league: bool, settled_only: bool = False) -
     out["Market"] = g["market"].map(mk)
     out["Settled"] = g["settled"].astype(int)
     out["Pending"] = g["pending"].astype(int)
-    out["Success %"] = [fmt_rate(None if pd.isna(x) else 100 * x) for x in g["success"]]
-    out["Expected %"] = [fmt_rate(None if pd.isna(x) else 100 * x) for x in g["expected"]]
-    out["Diff (pp)"] = [fmt_diff(None if pd.isna(x) else 100 * x) for x in g["diff"]]
+    out["Pick success %"] = [fmt_rate(None if pd.isna(x) else 100 * x) for x in g["success"]]
+    out["Pick expected %"] = [fmt_rate(None if pd.isna(x) else 100 * x) for x in g["expected"]]
+    out["Pick diff (pp)"] = [fmt_diff(None if pd.isna(x) else 100 * x) for x in g["diff"]]
     out["Brier"] = [fmt_rate(x, 3) for x in g["brier"]]
+    out["Yes happened %"] = [fmt_rate(None if pd.isna(x) else 100 * x) for x in g["yes_happened"]]
+    out["Yes expected %"] = [fmt_rate(None if pd.isna(x) else 100 * x) for x in g["yes_expected"]]
+    out["Yes diff (pp)"] = [fmt_diff(None if pd.isna(x) else 100 * x) for x in g["yes_diff"]]
+    out["Yes n"] = [_int_text(x) for x in g["single_y_sum"]]
     out["Versions"] = g["versions"].astype(int)
     return out.reset_index(drop=True)
 

@@ -1,8 +1,10 @@
 """Weekly Results - one Clean Record week at a glance (owner 2026-11-29 "build weekly results page").
 
 For the chosen week (default the latest): TOP-3 settled / won / flat P/L, the staked picks (logical 0.5%), props TOP-3,
-how many predictions were scored; the TOP-3 picks; every model x market over all leagues (settled, pending, success %,
-expected %, diff, Brier); and league x model x market with league and model filters (Championship pre-selected).
+how many predictions were scored; the TOP-3 picks; every model x market over all leagues (settled, pending, pick
+success %, pick expected %, diff, Brier, and the Yes side: how often the event itself happened vs expected); and league
+x model x market with league and model filters (Championship pre-selected). Player props come first with their YES
+columns first and highlighted: a props NO is never staked or picked, it is model learning data (owner 2026-12-03).
 
 VIEWER ONLY, Clean Record weeks only (from config/trustworthy_performance.json clean_record_start_utc). Reads the
 committed files the app already reads, through their existing loaders (dashboard_data/weekly_results.py): the
@@ -28,7 +30,7 @@ from dashboard_data import weekly_results as W  # noqa: E402
 ui.page_header("Weekly Results",
                "Every prediction the models made in one week, first-sight snapshot, scored against real results, "
                "and the week's TOP-3 picks. Expected % is what the model itself predicted: success close to "
-               "expected means honest probabilities.",
+               "expected means honest probabilities. Pick = the model's favoured side; Yes = the event itself.",
                eyebrow_text="Performance · Clean Record weeks", state="LIVE")
 
 
@@ -106,20 +108,58 @@ if hidden:
     st.caption(f"{hidden} upcoming pick(s) of this week are shown in Wowza Pro.")
 
 # ═══ EVERY MODEL AND MARKET, ALL LEAGUES ══════════════════════════════════════════════════════════════════════════
-RCFG = {"Success %": ui.text_col("Success %", help="The model's own pick happened: hits / settled."),
-        "Expected %": ui.text_col("Expected %", help="The model's average probability for its pick, on the settled "
-                                                     "predictions."),
-        "Diff (pp)": ui.text_col("Diff (pp)", help="Success minus expected, percentage points."),
+RCFG = {"Pick success %": ui.text_col("Pick success %", help="The model's own pick happened: hits / settled. "
+                                                             "For rare props the pick is usually NO."),
+        "Pick expected %": ui.text_col("Pick expected %", help="The model's average probability for its pick, on "
+                                                               "the settled predictions."),
+        "Pick diff (pp)": ui.text_col("Pick diff (pp)", help="Pick success minus pick expected, percentage points."),
         "Brier": ui.text_col("Brier", help="Lower is better."),
+        "Yes happened %": ui.text_col("Yes happened %", help="The event itself happened: YES outcomes / settled "
+                                                             "single questions. '–' = none settled."),
+        "Yes expected %": ui.text_col("Yes expected %", help="The model's average YES probability on the same "
+                                                             "settled questions."),
+        "Yes diff (pp)": ui.text_col("Yes diff (pp)", help="Yes happened minus Yes expected, percentage points. "
+                                                           "Negative = the model over-predicts the event."),
+        "Yes n": ui.text_col("Yes n", help="How many times the event happened."),
         "Versions": ui.num_col("Versions", fmt="%d", help="Model versions in this row (a refit during the week "
                                                          "adds one).")}
+RCFG.update({W.PROPS_RENAME[c]: ui.text_col(W.PROPS_RENAME[c], help=h + " Props: model learning only, the NO side "
+                                                                         "is never staked or picked.")
+             for c, h in (("Pick success %", "The model's favoured side happened: hits / settled."),
+                          ("Pick expected %", "The model's average probability for its favoured side."),
+                          ("Pick diff (pp)", "Pick success minus pick expected, percentage points."))})
+
+
+def _rate_tables(v: pd.DataFrame, with_league: bool, settled_only: bool) -> bool:
+    """Player props first (YES columns first and highlighted: a props NO is never picked, it is learning data only;
+    owner 2026-12-03), then every other model. False when both are empty."""
+    props = W.props_rate_table(v, with_league, settled_only)
+    other = W.rate_table(W.split_props(v)[1], with_league, settled_only)
+    if props.empty and other.empty:
+        return False
+    if not props.empty:
+        st.markdown("**Player props: YES first.** A props NO is never staked or picked; it is model learning data. "
+                    "The goal is very selective YES picks.")
+        hi = ui.token("SURFACE_MUTED")
+        sty = props.style.set_properties(subset=W.YES_COLUMNS, **{"background-color": hi, "font-weight": "600"})
+        ui.dataframe(sty, hide_index=True, width="stretch", column_config=RCFG,
+                     height=min(640, 38 + 35 * len(props)))
+    if not other.empty:
+        if not props.empty:
+            st.markdown("**Every other model**")
+        ui.compact_table(other, RCFG, height=min(640, 38 + 35 * len(other)))
+    st.caption(W.PICK_YES_CAPTION)
+    return True
+
+
 ui.section_header("Every model and market, all leagues",
                   "First-sight predictions of this week. '–' = nothing settled yet.")
 if gw_w.empty:
     ui.empty_state("NO_DATA", "No Clean Record prediction in this week.")
 else:
     only = st.toggle("Settled rows only", value=True, key="wr_tot_settled")
-    ui.compact_table(W.rate_table(gw_w, with_league=False, settled_only=only), RCFG)
+    if not _rate_tables(gw_w, with_league=False, settled_only=only):
+        ui.empty_state("NO_DATA", "No settled row this week.")
 
 # ═══ BY LEAGUE ════════════════════════════════════════════════════════════════════════════════════════════════════
 ui.section_header("By league", "League × model × market. Small samples move a lot: read a rate next to its settled "
@@ -140,11 +180,8 @@ if not gw_w.empty:
         v = v[v["league"] == lg]
     if md != "ALL":
         v = v[v["model_id"] == md]
-    t = W.rate_table(v, with_league=True, settled_only=only_l)
-    if t.empty:
+    if not _rate_tables(v, with_league=True, settled_only=only_l):
         ui.empty_state("NO_DATA", "No row for these filters.")
-    else:
-        ui.compact_table(t, RCFG, height=min(640, 38 + 35 * len(t)))
 # ═══ EFL GOAL-SCORER PROPS CALIBRATION (owner 2026-12-02) ═════════════════════════════════════════════════════════
 ui.section_header("EFL goal-scorer props calibration",
                   "Predicted P(score) vs how often the player scored, in bands of P, for this week and for the Clean "
