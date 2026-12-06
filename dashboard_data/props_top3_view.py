@@ -42,6 +42,8 @@ def load_picks(out_dir=None) -> pd.DataFrame:
     if not p.exists() or p.stat().st_size == 0:
         return pd.DataFrame()
     d = pd.read_csv(p, dtype=str, keep_default_na=False)
+    from src import tip_corrections as TC          # VOID_* corrections beside the ledger decide the grade
+    d = TC.apply_voids(d, "props_top3", p.parent)
     for c in ("odds", "model_prob", "value", "flat_pnl", "stake"):
         if c in d.columns:
             d[c] = pd.to_numeric(d[c], errors="coerce")

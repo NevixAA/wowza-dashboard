@@ -921,6 +921,10 @@
    "bytes": 32031
   },
   {
+   "path": "src/tip_corrections.py",
+   "bytes": 6770
+  },
+  {
    "path": "src/tip_day.py",
    "bytes": 4877
   },
@@ -1545,6 +1549,17 @@
    "bytes": 72548,
    "pages": [
     "pages/11_👤_Player_Props.py"
+   ]
+  },
+  {
+   "path": "output/corrections/tip_truth_corrections.csv",
+   "bytes": 23044,
+   "pages": [
+    "pages/11_👤_Player_Props.py",
+    "pages/24_🧾_Clean_Record.py",
+    "pages/29_🧭_Admin_Board.py",
+    "pages/30_📅_Weekly_Results.py",
+    "pages/32_📐_Bars_Rules.py"
    ]
   },
   {
@@ -2728,10 +2743,10 @@
   "tzdata"
  ],
  "totals": {
-  "code_files": 238,
-  "code_bytes": 4625470,
-  "data_files": 155,
-  "data_bytes": 46798164
+  "code_files": 239,
+  "code_bytes": 4632240,
+  "data_files": 156,
+  "data_bytes": 46821208
  },
  "trace": {
   "app.py": {

@@ -60,4 +60,7 @@ def league_rule_line(view: dict) -> str:
 
 
 def ledger() -> pd.DataFrame:
-    return core.read_csv(LEDGER)
+    """The TOP-3 ledger with its VOID_* tip-truth corrections applied (src/tip_corrections, never written back)."""
+    from src import tip_corrections as TC
+    d = core.read_csv(LEDGER)
+    return TC.apply_voids(d, "top3", LEDGER.parent) if len(d) else d

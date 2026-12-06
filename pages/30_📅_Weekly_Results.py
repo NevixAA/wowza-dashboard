@@ -48,7 +48,7 @@ def _load():
     except (OSError, ValueError, ImportError) as e:
         gw = pd.DataFrame()
         problems.append(f"output/{GV.DATASET.name} cannot be read ({type(e).__name__})")
-    led = AB.read_csv(AB.LEDGER)
+    led = AB.read_ledger()
     if led.empty:
         problems.append("output/top3_league_ledger.csv is empty or absent")
     props = PV.load_picks()

@@ -139,7 +139,7 @@ with tab_bars:
 
 # ══ 2. TOP-3 ════════════════════════════════════════════════════════════════════════════════════
 with tab_top3:
-    led = AB.read_csv(AB.LEDGER)
+    led = AB.read_ledger()
     wk = AB.read_csv(AB.WEEKS)
     if led.empty and wk.empty:
         ui.empty_state("NO_DATA", "output/top3_league_ledger.csv and output/top3_league_weeks.csv are empty or absent.")

@@ -298,12 +298,15 @@ def top3_staked(ledger: pd.DataFrame) -> pd.Series:
 
 def top3_summaries(ledger: pd.DataFrame, staked: bool | None = None) -> dict:
     """All TOP-3 picks (staked=None), or only the staked (True) / only the no-stake (False) ones - reported apart
-    so the Clean Record never mixes a staked result with a pick shown without a stake."""
+    so the Clean Record never mixes a staked result with a pick shown without a stake. Settled = a WIN / LOSS / PUSH /
+    HALF result with a P/L: a VOID pick (48h reschedule, VOID_* correction) carries P/L 0 but is not a settled bet
+    (owner 2026-12-05 "leave voids out"), as on every other page."""
     if staked is not None and ledger is not None and len(ledger):
         m = top3_staked(ledger)
         ledger = ledger[m if staked else ~m]
     sp = top3_split(ledger)
-    return {rec: summary(sp[rec], pnl="flat_pnl", date="match_date", key=f"{rec}|top3") for rec in RECORDS} \
+    return {rec: summary(sp[rec], pnl="flat_pnl", date="match_date", key=f"{rec}|top3", result="result")
+            for rec in RECORDS} \
         | {UNPLACED: int(len(sp[UNPLACED]))}
 
 

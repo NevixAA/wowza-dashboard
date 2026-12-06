@@ -37,7 +37,7 @@ def _load():
     docs = {k: R.read_json(p) for k, p in (("applied", R.APPLIED), ("approvals", R.APPROVALS), ("tiers", R.TIERS),
                                            ("protocol", R.PROTOCOL), ("drought", R.DROUGHT), ("props", R.PROPS_CFG))}
     start = CR.start_ts()
-    led = W.clean_picks(AB.read_csv(AB.LEDGER), start)
+    led = W.clean_picks(AB.read_ledger(), start)
     props = W.clean_picks(PV.load_picks(), start)
     return inp["problems"], bars, docs, led, props, start
 

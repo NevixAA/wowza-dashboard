@@ -76,6 +76,15 @@ def read_csv(p: Path) -> pd.DataFrame:
         return pd.DataFrame()
 
 
+def read_ledger(p: Path | None = None) -> pd.DataFrame:
+    """The TOP-3 ledger with its VOID_* tip-truth corrections applied (src/tip_corrections, never written back): the
+    frame every page grades from. The ledger file keeps the original graded row; `graded_result` shows it."""
+    from src import tip_corrections as TC
+    p = Path(p) if p is not None else LEDGER                     # read at call time (tests patch LEDGER)
+    d = read_csv(p)
+    return TC.apply_voids(d, "top3", p.parent) if len(d) else d
+
+
 def _num(v):
     try:
         x = float(v)

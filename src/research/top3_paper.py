@@ -508,7 +508,8 @@ def settle(now=None, out: Path | None = None, env: dict | None = None, v91: pd.D
 def track_summary(picks: pd.DataFrame) -> dict:
     """Picks, settled, won, flat P/L, ROI and the study's 95% CI - no prices."""
     from src.bars_opt import study as S
-    st = picks[picks["settle_status"].astype(str) == "SETTLED"] if len(picks) else picks
+    from src import tip_corrections as TC
+    st = picks[TC.counted(picks)] if len(picks) else picks      # a VOID pick is not a settled bet (owner 2026-12-05)
     pnl = pd.to_numeric(st["flat_pnl"], errors="coerce") if len(st) else pd.Series(dtype=float)
     ok = st[pnl.notna()] if len(st) else st
     sc = S.score(pd.DataFrame({"pnl": pnl[pnl.notna()].to_numpy(float),
@@ -542,7 +543,9 @@ def write_summary(now, out: Path | None, cfg: dict, status: str | None) -> dict:
     TOP-3 ledger (read-only)."""
     from src.research import league_weekly as LW
     od = out_dir(out)
+    from src import tip_corrections as TC              # VOID_* corrections beside the live ledger decide the grade
     live = LW._read(prod_output(out) / "top3_league_ledger.csv")
+    live = TC.apply_voids(live, "top3", prod_output(out)) if len(live) else live
     rep = summary(picks_store(od).read() if (od / LEDGER_NAME).exists() else None, LW._now(now), cfg, status,
                   live if len(live) and "settle_status" in live else None)
     od.mkdir(parents=True, exist_ok=True)

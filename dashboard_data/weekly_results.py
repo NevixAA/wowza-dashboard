@@ -121,12 +121,14 @@ def _result(d: pd.DataFrame) -> pd.Series:
 
 
 def _record(d: pd.DataFrame) -> dict:
-    """picks / graded / won / lost / void / flat P/L (None when no graded pick carries a P/L)."""
+    """picks / settled / won / lost / void / pending / flat P/L (None when no graded pick carries a P/L). `settled`
+    leaves VOID out (owner 2026-12-05 "leave voids out"): a VOID pick is graded (not pending), shown with P/L 0 and
+    counted in `void`, never a settled bet."""
     r = _result(d)
     graded = r.isin(GRADED)
     pnl = pd.to_numeric(d.loc[graded, "flat_pnl"], errors="coerce").dropna() if "flat_pnl" in d.columns \
         else pd.Series(dtype=float)
-    return {"picks": int(len(d)), "settled": int(graded.sum()), "won": int((r == WIN).sum()),
+    return {"picks": int(len(d)), "settled": int((graded & (r != VOID)).sum()), "won": int((r == WIN).sum()),
             "lost": int((r == LOSS).sum()), "void": int((r == VOID).sum()),
             "pending": int(len(d) - graded.sum()),
             "pnl": round(float(pnl.sum()), 2) if len(pnl) else None}
@@ -175,10 +177,10 @@ def tiles(s: dict) -> list[dict]:
         {"label": "TOP-3 flat P/L", "value": fmt_units(t["pnl"]),
          "help": f"{t['won']} won of {t['settled']} settled; {t['pending']} still to play."},
         {"label": "Staked (logical 0.5%)", "value": f"{k['won']} / {k['settled']} won",
-         "help": f"{k['picks']} staked picks; flat P/L {fmt_units(k['pnl'])}."},
+         "help": f"{k['picks']} staked picks, {k['void']} void; flat P/L {fmt_units(k['pnl'])}."},
         {"label": "Staked flat P/L", "value": fmt_units(k["pnl"]),
          "help": "Flat units on the staked picks only."},
-        {"label": "Props TOP-3", "value": f"{p['won']} / {p['settled'] - p['void']} won",
+        {"label": "Props TOP-3", "value": f"{p['won']} / {p['settled']} won",
          "help": f"{p['picks']} picks, {p['void']} void, {p['pending']} still to play; flat P/L "
                  f"{fmt_units(p['pnl'])}. No stake: props are not proven yet."},
         {"label": "Predictions scored", "value": f"{q['scored']:,}",

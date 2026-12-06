@@ -1211,13 +1211,16 @@ def _corrected_score(r, s) -> tuple | None:
 
 def settle_picks(picks: pd.DataFrame, v91: pd.DataFrame | None, now: pd.Timestamp,
                  actual=None, corrected: dict | None = None,
-                 af_score: dict | None = None) -> tuple[pd.DataFrame, int]:
+                 af_score: dict | None = None, voided: dict | None = None) -> tuple[pd.DataFrame, int]:
     """Fill grading columns of finished picks once; frozen columns are hashed before/after.
     actual (src.reschedule_void.ActualKickoffs): a pick whose API-Football fixture was played more than 48 h
     away from the pick's kickoff is VOID (owner rule), whatever score the fixture later got.
     corrected ({pick_id: af id}, corrected_fixtures): a pick with a KEEP_*_CORRECTED row is judged on THAT fixture -
     the 48 h rule against its actual kickoff, and graded only on its 90-minute score (af_score); without that
-    score it stays pending (never graded on the frozen row's provider event)."""
+    score it stays pending (never graded on the frozen row's provider event).
+    voided ({pick_id: VOID_* action}, src.tip_corrections.voids): a pending pick with a VOID_* correction beside it
+    settles VOID (P/L 0) whatever the match did; an already graded row is not rewritten (readers apply the correction
+    with src.tip_corrections.apply_voids)."""
     from src import reschedule_void as RV
     from src.research.first_sight import frozen_digest
     from src.shadow_settlement import grade
@@ -1233,7 +1236,8 @@ def settle_picks(picks: pd.DataFrame, v91: pd.DataFrame | None, now: pd.Timestam
         if pd.isna(ko) or now < ko + pd.Timedelta(minutes=LW.SETTLE_DELAY_MIN):
             continue
         fix = (corrected or {}).get(str(r["pick_id"]))
-        if actual is not None and RV.void_reason(r["kickoff_utc"], actual.get(fix or _af_fixture_id(r)), now):
+        if str(r["pick_id"]).strip() in (voided or {}) or (
+                actual is not None and RV.void_reason(r["kickoff_utc"], actual.get(fix or _af_fixture_id(r)), now)):
             for k, v in {"result": "VOID", "won": "", "flat_pnl": "0.0", "settle_status": "SETTLED",
                          "settled_at": stamp}.items():
                 out.iat[i, out.columns.get_loc(k)] = v
@@ -1275,12 +1279,14 @@ def settle(now=None, out_dir: Path | None = None, env: dict | None = None) -> di
     if v["ok"] is False:
         raise RuntimeError(f"top3 ledger TAMPERED ({v['reason']}) - not settling")
     from src import reschedule_void as RV
+    from src import tip_corrections as TC
     from src import tip_truth as TT
     live = out_dir is None                                                        # tests: no live banks
     out, n = settle_picks(picks, LW._read(od / "v91_shadow.csv"), now,
                           actual=RV.ActualKickoffs() if live else None,
                           corrected=corrected_fixtures(TT.read_corrections(ROOT)) if live else None,
-                          af_score=af_scores() if live else None)
+                          af_score=af_scores() if live else None,
+                          voided=TC.voids("top3", od))
     if n:
         p = od / PICKS_NAME
         tmp = p.with_suffix(".csv.tmp")
@@ -1291,7 +1297,10 @@ def settle(now=None, out_dir: Path | None = None, env: dict | None = None) -> di
 
 
 def report(picks: pd.DataFrame, weeks: pd.DataFrame, now: pd.Timestamp, lead: float | None) -> dict:
-    """Per league: the latest decided week's picks (or why there are none) + settled totals (flat 1u)."""
+    """Per league: the latest decided week's picks (or why there are none) + settled totals (flat 1u). `settled`
+    counts WIN / LOSS picks only (src.tip_corrections.counted): a VOID pick is listed and counted in `void`, never
+    in settled, won or the ROI denominator (owner 2026-12-05 "leave voids out")."""
+    from src import tip_corrections as TC
     picks = picks if picks is not None and len(picks) else pd.DataFrame(columns=PICK_COLS)
     weeks = weeks if weeks is not None and len(weeks) else pd.DataFrame(columns=WEEK_COLS)
     leagues = {}
@@ -1302,10 +1311,10 @@ def report(picks: pd.DataFrame, weeks: pd.DataFrame, now: pd.Timestamp, lead: fl
         p = p_all[p_all["selection_mode"].astype(str) != OWN_LIST_MODE]       # the TOP-3 track itself
         latest = w["league_week_id"].iloc[-1] if len(w) else None
         cur = p[p["league_week_id"] == latest].sort_values("top3_rank", key=lambda s: s.astype(int))
-        st = p[p["settle_status"].astype(str) == "SETTLED"]
+        st = p[TC.counted(p)]                      # owner 2026-12-05 "leave voids out": a VOID is not a settled bet
         pnl = pd.to_numeric(st["flat_pnl"], errors="coerce")
         stk = staked_mask(p)
-        ost = own[own["settle_status"].astype(str) == "SETTLED"]
+        ost = own[TC.counted(own)]
         opnl = pd.to_numeric(ost["flat_pnl"], errors="coerce")
         leagues[lg] = {
             "league_rule": {"picks": int(len(own)), "settled": int(len(ost)),
@@ -1320,6 +1329,7 @@ def report(picks: pd.DataFrame, weeks: pd.DataFrame, now: pd.Timestamp, lead: fl
             # owner 2026-11-22 "stake by proof": staked picks and no-stake picks reported apart
             "staked": _totals(p[stk]), "no_stake": _totals(p[~stk]),
             "weeks_decided": int(len(w)), "picks": int(len(p)), "settled": int(len(st)),
+            "void": int(TC.is_void(p).sum()),
             "won": int((st["won"].astype(str) == "1").sum()),
             "flat_pnl_units": round(float(pnl.sum()), 3) if len(st) else 0.0,
             "roi": round(float(pnl.mean()), 4) if pnl.notna().any() else None}
@@ -1346,9 +1356,11 @@ def staked_mask(p: pd.DataFrame) -> pd.Series:
 
 
 def _totals(p: pd.DataFrame) -> dict:
-    st = p[p["settle_status"].astype(str) == "SETTLED"]
+    from src import tip_corrections as TC
+    st = p[TC.counted(p)]                          # a VOID pick is not a settled bet (owner 2026-12-05)
     pnl = pd.to_numeric(st["flat_pnl"], errors="coerce")
-    return {"picks": int(len(p)), "settled": int(len(st)), "won": int((st["won"].astype(str) == "1").sum()),
+    return {"picks": int(len(p)), "settled": int(len(st)), "void": int(TC.is_void(p).sum()),
+            "won": int((st["won"].astype(str) == "1").sum()),
             "flat_pnl_units": round(float(pnl.sum()), 3) if len(st) else 0.0,
             "roi": round(float(pnl.mean()), 4) if pnl.notna().any() else None}
 
@@ -1389,8 +1401,9 @@ def _report_stake_note() -> str:
 
 
 def write_report(now=None, out_dir: Path | None = None, lead: float | None = None) -> dict:
+    from src import tip_corrections as TC
     od = Path(out_dir) if out_dir else OUT
-    rep = report(picks_store(od).read(), weeks_store(od).read(), LW._now(now), lead)
+    rep = report(TC.apply_voids(picks_store(od).read(), "top3", od), weeks_store(od).read(), LW._now(now), lead)
     LW._write_json(od / REPORT_NAME, rep)
     return rep
 
