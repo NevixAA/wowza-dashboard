@@ -10,7 +10,10 @@ THE FOUR CHECKS (one reason per tip, the first that fails, in this order):
   1. REAL FIXTURE   the tip resolves to EXACTLY ONE API-Football fixture: same league (registry api_football_id), both
                     clubs proven (API-Football team ids from output/af_history.parquet, club-name rule of
                     src/fixture_identity), the AF kickoff date within the +-1 day window of src/fixture_identity, AF
-                    status not postponed / cancelled / abandoned. The AF kickoff is AUTHORITATIVE. Sources:
+                    status not postponed / cancelled / abandoned. The AF kickoff is AUTHORITATIVE. Two-leg guard
+                    (owner 2026-12-05): a REVERSE-order AF fixture of the same clubs in the same league within 48 h
+                    of the stated kickoff makes the tip AF_FIXTURE_AMBIGUOUS (blocked), with or without a
+                    stated-order match - a provisional label may name either leg (#173). Sources:
                     output/collect/upcoming_fixtures.parquet (NS / TBD), output/strength/competition_fixtures.parquet
                     (played) and output/prematch/fixtures/*/*.parquet (provider list snapshots: in-play gap). An OddsAPI-only event with no AF fixture is blocked (NO_AF_FIXTURE).
   2. NO DUPLICATES  one canonical match (its AF fixture id) carries at most ONE tip per market x side across all
@@ -81,6 +84,9 @@ CHECK_OF = {**{r: "1_real_fixture" for r in FIXTURE_REASONS}, **{r: "2_no_duplic
             **{r: "3_real_price" for r in PRICE_REASONS}, **{r: "4_real_market" for r in MARKET_REASONS}}
 
 DAY_WINDOW = 1                                   # src.fixture_identity.DAY_WINDOW (the settlement finder's +-1 day)
+#: owner 2026-12-05 two-leg playoff guard: a reverse-order fixture of the same clubs (same league) whose AF kickoff is
+#: within this of the stated kickoff makes the pick AF_FIXTURE_AMBIGUOUS (Liga MX Liguilla, AF 1653453 / 1653456, #173)
+REVERSE_LEG_WINDOW = pd.Timedelta(hours=48)
 #: API-Football statuses of a match that will not be played as scheduled
 BAD_STATUS = {"PST", "CANC", "ABD", "SUSP", "AWD", "WO", "INT"}
 
@@ -262,6 +268,15 @@ class AFIndex:
         self._memo[key] = tid
         return tid
 
+    @staticmethod
+    def reverse_leg(g: pd.DataFrame, hid: int, aid: int, ko: pd.Timestamp) -> bool:
+        """True when `g` (one league's AF fixtures) holds a fixture of `aid` v `hid` (the stated clubs in REVERSE
+        order) whose AF kickoff lies within REVERSE_LEG_WINDOW of the stated kickoff `ko`."""
+        rv = g[(g["home_id"] == aid) & (g["away_id"] == hid)]
+        if rv.empty or pd.isna(ko):
+            return False
+        return bool(((rv["kickoff"] - ko).abs() <= REVERSE_LEG_WINDOW).any())
+
     def resolve(self, league: str, kickoff, home: str, away: str, af_fixture_id=None) -> dict:
         """{reason, af_fixture_id, af_kickoff_utc, af_status}; reason '' = exactly one real AF fixture."""
         ko = _ts(kickoff)
@@ -270,6 +285,11 @@ class AFIndex:
             r = self.by_id.get(int(str(af_fixture_id).strip()))
             if r is None:
                 return out | {"reason": NO_AF_FIXTURE}
+            # two-leg guard on the AF id path too (props): the reverse leg within 48 h of the stated kickoff (else
+            # of this fixture's own kickoff) means the pick's quotes / label may belong to either leg
+            g = self.by_league.get(int(r.league_id)) if pd.notna(r.league_id) else None
+            if g is not None and self.reverse_leg(g, r.home_id, r.away_id, ko if pd.notna(ko) else r.kickoff):
+                return out | {"reason": AF_AMBIGUOUS}
             cands = [r]
         else:
             lid = self.league_id(league)
@@ -284,6 +304,11 @@ class AFIndex:
             day = ko.tz_localize(None).normalize()
             m = g[(g["home_id"] == hid) & (g["away_id"] == aid) & ((g["day"] - day).abs() <= pd.Timedelta(days=DAY_WINDOW))]
             cands = list(m.itertuples(index=False))
+            # two-leg guard (owner 2026-12-05, after #173): a REVERSE-order fixture of the same two clubs in the same
+            # league within REVERSE_LEG_WINDOW of the stated kickoff (a two-leg playoff / Liguilla tie) means the
+            # provider label may name either leg - alongside or instead of a stated-order match it is ambiguous
+            if self.reverse_leg(g, hid, aid, ko):
+                return out | {"reason": AF_AMBIGUOUS}
             if not cands:
                 return out | {"reason": NO_AF_FIXTURE}
             if len(cands) > 1:
