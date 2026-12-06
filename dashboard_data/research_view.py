@@ -21,9 +21,10 @@ import dashboard_ui as ui
 from src.tier_labels import TIER_LABEL
 
 #: every Pro adapter the page reads (name -> attribute on dashboard_data.pro)
-#: LIVE PROOF ONLY (owner 2026-12-04): valuable, studies and research_index (pure backtests) are no longer read.
+#: LIVE PROOF ONLY (owner 2026-12-04): valuable, studies and research_index (pure backtests) are no longer read;
+#: shadow_learning (the walk-forward "Does it learn?" tab) followed on 2026-12-05.
 CALLS = ("system_contract", "candidate_forward", "price_trader", "model_lineage",
-         "shadow_learning", "canonical_stores", "health_artifacts", "tip_scoreboard")
+         "canonical_stores", "health_artifacts", "tip_scoreboard")
 
 
 def load_all(pro, max_workers: int = 8) -> dict:

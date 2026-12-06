@@ -2,8 +2,7 @@
 
 WHY THIS PAGE EXISTS. Pro has been running for months and the dashboard could not see it. The one
 page that touched Pro read a single Bet Builder CSV. Everything Pro exists for — the canonical
-season store, the walk-forward proof that retraining actually helps, the governance contract, the
-register of results that turned out to be wrong — was invisible unless you opened the repo.
+season store, the governance contract, the register of results that turned out to be wrong — was invisible unless you opened the repo.
 
 WHAT IT IS NOT. Pro does not stake and does not write into v9. Its numbers are evidence about the
 system, not returns from it. The banner says so at the top and the page never prints a P/L.
@@ -11,7 +10,8 @@ system, not returns from it. The banner says so at the top and the page never pr
 Visual redesign 2026-10-25 (stage 3, nav label "Research"): page header with the RESEARCH state; an evidence strip (forward tests, Price Trader, champions, tips sent) before the
 tabs; every finding as a card with its n / evidence kind.
 LIVE PROOF ONLY (owner 2026-12-04): the pure-backtest tabs (Small gap research, Team studies, Latest findings)
-are removed - backtests prove nothing. The live-forward outputs (Forward tests, Price Trader, Model champions)
+are removed - backtests prove nothing. The retraining tab (a month-by-month walk-forward replay) went the
+same way on 2026-12-05. The live-forward outputs (Forward tests, Price Trader, Model champions)
 come from the server jobs via the pro-outputs manifest.
 SPEED: every Pro read is made concurrently (dashboard_data/research_view.load_all) and cached for five
 minutes — the page measured ~25-37 s cold over HTTP with the reads made one after another. Same calls,
@@ -96,8 +96,8 @@ ui.research_card(title="1X2 tips sent", label="Hit rate", value=ui.pct(_h1.get("
                              ("ROI", ui.pct(_h1.get("roi")) if _h1.get("settled") else "—")],
                  state="RESEARCH", n=_h1.get("settled") if _h1.get("settled") else None, container=s2[1])
 
-(tab_champ, tab_trader, tab_forward, tab_learn, tab_tips, tab_store, tab_gov, tab_health) = st.tabs(
-    ["Model champions", "Price Trader", "Forward tests", "Does it learn?", "Tips sent (1X2 · Bet Builder)",
+(tab_champ, tab_trader, tab_forward, tab_tips, tab_store, tab_gov, tab_health) = st.tabs(
+    ["Model champions", "Price Trader", "Forward tests", "Tips sent (1X2 · Bet Builder)",
      "Canonical store", "Governance", "Health"])
 
 # ── Frozen candidate forward tests (P1-4, 2026-10-22) - three windows NEVER mixed ─────────────────
@@ -222,64 +222,6 @@ with tab_champ:
         if len(df):
             with st.expander(title):
                 ui.table(df)
-
-# ── the load-bearing positive result ──────────────────────────────────────────────────────────
-with tab_learn:
-    ui.section_header("Does retraining actually help?", container=st)
-    sl = P["shadow_learning"] or {}
-    if not sl.get("available"):
-        ui.empty_state("NO_DATA", sl.get("why", "no walk-forward results"))
-    else:
-        st.markdown(
-            "**The question.** Every week Wowza retrains on new football. That only makes sense "
-            "if a model retrained on more data beats the same model left frozen. It is not "
-            "obvious — more data also means more of last season's football, and football drifts."
-        )
-        st.markdown(
-            "**The test.** Walk forward month by month over "
-            f"**{sl['months']} months**. At each month, score three variants on football none of "
-            "them has seen: **frozen** (never retrained), **current** (what production does), and "
-            "**canonical** (retrained from the full canonical store). Lower log loss is better."
-        )
-        rows = [{"variant": k, "metric": m, "value": val}
-                for k, v in sl["variants"].items() for m, val in v.items()]
-        d = pd.DataFrame(rows)
-        left, right = st.columns([3, 2])
-        with left:
-            ll = d[d["metric"] == "log_loss"].copy()
-            ll["variant"] = pd.Categorical(ll["variant"],
-                                           ["frozen", "current", "canonical"], ordered=True)
-            st.altair_chart(
-                ui.compare_bars(ll.sort_values("variant"), "variant", "value", "metric",
-                                title="Log loss — lower is better", y_title="log loss"),
-                width="stretch")
-            # AUC and log loss live on different scales, so they get their OWN chart rather than
-            # a second y-axis. A twin axis can be tuned to show any relationship the author wants.
-            au = d[d["metric"].isin(["auc", "pr_auc"])].copy()
-            st.altair_chart(
-                ui.compare_bars(au, "variant", "value", "metric",
-                                title="AUC and PR-AUC — higher is better  (separate chart: "
-                                      "different scale, never a second axis)", y_title="score"),
-                width="stretch")
-        with right:
-            best = sl.get("best_by_logloss")
-            ui.metric_card("Best by log loss", str(best).title(), title="Walk-forward winner",
-                           supporting=[("Months", f"{sl['months']}")],
-                           evidence=ui.evidence_badge("WALK-FORWARD", None, span=f"over {sl['months']} walk-forward months"))
-            v = sl["variants"]
-            if "frozen" in v and "canonical" in v:
-                gap = v["frozen"]["log_loss"] - v["canonical"]["log_loss"]
-                st.markdown(
-                    f"**In plain terms.** Retraining on the canonical store beats leaving the "
-                    f"model frozen by **{gap:.5f}** of log loss. That is small in absolute size "
-                    f"and it is the point: it is *consistently* in the same direction across "
-                    f"{sl['months']} independent months, which is what a real effect looks like. "
-                    f"Across the wider run, 78 league-cells improved and 0 degraded.")
-            st.markdown(
-                "**What follows.** Never delete old data. Every window, decay and filter test "
-                "that threw history away lost to simply keeping it.")
-            ui.table(d.pivot(index="variant", columns="metric", values="value")
-                      .round(5).reset_index())
 
 # ── the canonical store ───────────────────────────────────────────────────────────────────────
 with tab_store:
