@@ -84,6 +84,24 @@ jv = jobs[jobs["Kind"].isin(sel)] if sel else jobs
 ui.compact_table(jv, {"Runs 24 h": ui.num_col("Runs 24 h", fmt="%d"), "Failed 24 h": ui.num_col("Failed 24 h", fmt="%d")},
                  height=min(700, 38 + 35 * max(len(jv), 1)))
 
+# ═══ SERVER CI ════════════════════════════════════════════════════════════════════════════════════════════════════
+ci = DOC.get("ci")
+if ci is not None:
+    c24 = ci.get("counts_24h") or {}
+    ui.section_header("Server CI (pull-request and push checks)",
+                      "The server job server_ci runs the checks GitHub Actions ran (tests, gates, ratchet, upgrades-wait; "
+                      "v11 tests; product test) and posts each result to the PR as a commit status. Last 24 h: "
+                      + (", ".join(f"{k} {v}" for k, v in sorted(c24.items())) or "no result") + ".")
+    if not ci.get("available"):
+        st.caption(f"Server CI summary not available: {ci.get('problem', '–')}. Results are missing, not OK.")
+    else:
+        cf = V.ci_frame(DOC)
+        if cf.empty:
+            st.caption("No check queued, running or finished yet.")
+        else:
+            ui.compact_table(cf, {"Minutes": ui.num_col("Minutes", fmt="%.0f")},
+                             height=min(520, 38 + 35 * max(len(cf), 1)))
+
 # ═══ GITHUB ═══════════════════════════════════════════════════════════════════════════════════════════════════════
 gh = DOC.get("github") or {}
 ui.section_header("GitHub workflows still scheduled",

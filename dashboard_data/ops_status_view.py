@@ -199,3 +199,29 @@ def failed_runs_frame(doc: dict) -> pd.DataFrame:
     d = d.sort_values("_k", ascending=False, kind="mergesort")
     d["When"] = d["When"].map(fmt_time)
     return d[cols].reset_index(drop=True)
+
+
+CI_COLS = ["Repo", "PR / branch", "Commit", "Check", "Result", "Minutes", "When"]
+
+
+def ci_frame(doc: dict) -> pd.DataFrame:
+    """Server CI (job server_ci, 2026-12-05): running and queued checks first, then the latest results, newest first.
+    Empty when the status file carries no 'ci' block (the server CI is not installed or not reporting)."""
+    ci = (doc or {}).get("ci") or {}
+    rows = []
+    for r in ci.get("running") or []:
+        rows.append({"Repo": r.get("repo"), "PR / branch": r.get("ref"), "Commit": r.get("sha7"),
+                     "Check": r.get("context") or MISSING, "Result": "running", "Minutes": None,
+                     "When": fmt_time(r.get("started_utc"))})
+    for r in ci.get("queued") or []:
+        rows.append({"Repo": r.get("repo"), "PR / branch": r.get("ref"), "Commit": r.get("sha7"),
+                     "Check": ", ".join(r.get("contexts") or []) or MISSING, "Result": "queued", "Minutes": None,
+                     "When": MISSING})
+    for r in ci.get("waiting") or []:
+        rows.append({"Repo": r.get("repo"), "PR / branch": r.get("ref"), "Commit": r.get("sha7"), "Check": MISSING,
+                     "Result": "waiting (no merge commit)", "Minutes": None, "When": MISSING})
+    for r in ci.get("recent") or []:
+        rows.append({"Repo": r.get("repo"), "PR / branch": r.get("ref"), "Commit": r.get("sha7"),
+                     "Check": r.get("context"), "Result": r.get("state"), "Minutes": r.get("minutes"),
+                     "When": fmt_time(r.get("finished_utc"))})
+    return pd.DataFrame(rows, columns=CI_COLS)
