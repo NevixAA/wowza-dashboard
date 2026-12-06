@@ -65,7 +65,9 @@ def serving_problems(d: dict | None) -> list[str]:
         return ["config/threshold_applied.json cannot be read: the serving proposal cannot be confirmed"]
     if not p:
         return ["the statistics file has no serving proposal"]
-    if p.get("proposal_id") != live:
+    # a scoped owner approval applied after the registry is an overlay the file carries (build_bars_statistics)
+    shown = {p.get("proposal_id")} | {o.get("proposal_id") for o in p.get("overlays") or []}
+    if live not in shown:
         return [f"the statistics file shows {p.get('proposal_id')} but production serves {live}: rebuild with "
                 "scripts/build_bars_statistics.py"]
     return []

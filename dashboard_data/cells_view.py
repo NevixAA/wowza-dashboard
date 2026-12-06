@@ -66,10 +66,23 @@ def _json(p: Path):
         return None
 
 
-def approved() -> dict | None:
-    """The newest owner approval (by approved_at), or None."""
+def _approvals() -> list[dict]:
     a = _json(APPROVALS) or {}
-    rows = [x for x in (a.get("approvals") or []) if x.get("proposal_id") and x.get("approved_at")]
+    return [x for x in (a.get("approvals") or []) if x.get("proposal_id") and x.get("approved_at")]
+
+
+def _registry_ids() -> set[str]:
+    """Proposal ids a registry pointer (POINTERS: the full-study proposals, one row per league x market) names."""
+    return {str(lt.get("proposal_id")) for lt in (_json(p) or {} for p in POINTERS) if lt.get("proposal_id")}
+
+
+def approved() -> dict | None:
+    """The newest owner approval (by approved_at) of a REGISTRY proposal (one named by a POINTERS pointer), or None.
+    A scoped approval of a one-off proposal outside the registry (EFL re-measure TP-2026-12-02-c0a4aa0d, owner
+    2026-12-04: two entries) is not a registry: it is an overlay on it (overlays()), so the page keeps every cell."""
+    rows = _approvals()
+    reg = _registry_ids()
+    rows = [x for x in rows if x["proposal_id"] in reg] or rows
     if not rows:
         return None
     newest = max(str(x["approved_at"]) for x in rows)
@@ -77,6 +90,28 @@ def approved() -> dict | None:
     # a tie (one owner decision, several proposals): the proposal the approved tier config names
     named = str((_json(TIERS) or {}).get("bars_proposal_id") or "")
     return next((x for x in top if x["proposal_id"] == named), top[0])
+
+
+def overlays(base: dict | None) -> list[dict]:
+    """Owner approvals NEWER than the registry approval `base` whose proposal is outside the registry (scoped
+    one-off proposals). Their approved, not withdrawn entries replace the registry proposal's cells of the same
+    entry: what serves for them is the production params (production_cells), a side they removed serves nothing."""
+    if not base or not base.get("approved_at"):
+        return []                         # no date to order by: nothing is provably newer (never assumed)
+    reg = _registry_ids()
+    return sorted((x for x in _approvals() if str(x["approved_at"]) > str(base["approved_at"])
+                   and x["proposal_id"] not in reg), key=lambda x: str(x["approved_at"]))
+
+
+def overlay_entries(base: dict | None) -> dict[str, dict]:
+    """{entry_id: overlay approval} of every approved, not withdrawn entry of the overlays (the newest wins)."""
+    out = {}
+    for a in overlays(base):
+        gone = {w.get("entry_id") for w in a.get("withdrawals") or []}
+        for e in a.get("entries") or []:
+            if e.get("entry_id") and e["entry_id"] not in gone:
+                out[e["entry_id"]] = a
+    return out
 
 
 def load() -> dict:
@@ -189,7 +224,11 @@ def cells_frame(data: dict) -> pd.DataFrame:
     pr, ev = data.get("proposal"), data.get("evidence")
     if not pr or not ev:
         return pd.DataFrame(columns=COLUMNS)
-    served = {**served_cells(pr), **production_cells()}     # production wins: it is what serves
+    # an entry a later scoped owner approval decided (overlay) serves what production serves for it, nothing else
+    over = overlay_entries(data.get("approval"))
+    base_served = served_cells(pr)
+    served = {**{k: c for k, c in base_served.items() if c.get("_entry_id") not in over},
+              **production_cells()}     # production wins: it is what serves
     wd, ex = withdrawals(data.get("approval"))
     rows, seen = [], set()
     for x in ev["league_market_status"]:
@@ -200,6 +239,16 @@ def cells_frame(data: dict) -> pd.DataFrame:
         if c is not None and str(c.get("verdict")) != status:
             data["problems"].append(f"{k}: proposal verdict {c.get('verdict')} vs evidence status {status}")
         state, frac = _stake(data.get("policy"), k[0], k[1], k[2])
+        eid_of = f"{'ou25' if k[1] in ('over25_over', 'over25_under') else MSIDE_TRACK.get(k[1], '').lower()}|{k[2]}"
+        if c is None and eid_of in over and k in base_served:     # served before, removed by the overlay
+            a = over[eid_of]
+            rows.append({"League": k[2], "Market": MSIDE_LABEL.get(k[1], k[1]), "Track": k[0], "Status": "OFF",
+                         "Qualifying bar": None, "Measure": "—", "Odds range": "—", "Mode": "—",
+                         "TIER2 boundary": None, "Stake": "OFF (no tip)", "Stake %": 0.0,
+                         "Basis / reason": f"removed by owner approval {a['proposal_id']} "
+                                           f"({str(a['approved_at'])[:10]})",
+                         "Study status": status})
+            continue
         if c is None:
             reason = " / ".join(str(v) for v in (x.get("reason"), x.get("detail")) if v) or "—"
             rows.append({"League": k[2], "Market": MSIDE_LABEL.get(k[1], k[1]), "Track": k[0], "Status": status,

@@ -68,6 +68,10 @@ if P.get("owner_words"):
     st.caption(f"Owner approval: {P['owner_words']}.")
 if P.get("supersedes"):
     st.caption(f"Supersedes {P['supersedes']}.")
+for _ov in P.get("overlays") or []:
+    st.caption(f"Later owner approval {_ov['proposal_id']} ({str(_ov.get('approved_at'))[:10]}) decides "
+               f"{', '.join(_ov.get('entries') or [])}: those cells show its bar, or OFF where it removed one. "
+               f"Owner's words: {_ov.get('owner_words')}.")
 c = B.counts(P)
 ui.stat_line([("PROVEN", str(c["PROVEN"])), ("PROMISING", str(c["PROMISING"])), ("UNPROVEN", str(c["UNPROVEN"])),
               ("OFF", str(c["OFF"])), ("Cells", str(len(P["cells"])))])
