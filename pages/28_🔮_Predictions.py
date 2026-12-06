@@ -155,6 +155,8 @@ else:
                     r0 = cs.iloc[0]
                     st.caption(f"Most likely score {r0['selection']} ({r0['probability']:.1%}) · "
                                f"{V.result_text(r0)}.")
+            for note in V.notes_for(fam):
+                st.caption(note)
             ui.compact_table(V.prediction_table(fam) if all_versions else V.pick_table(fam), cfg)
 
 # ═══ LEARNING RECORD ══════════════════════════════════════════════════════════════════════════════════════════════
@@ -257,7 +259,7 @@ else:
             st.caption("One gameweek so far: the trend line starts with the second.")
         gcfg = {"Success": ui.pct_col("Success", help="Hits / settled: the model's most likely outcome happened."),
                 "Brier": ui.num_col("Brier", fmt="%.3f"), "Log loss": ui.num_col("Log loss", fmt="%.3f")}
-        ui.compact_table(GV.table(Gs, set(GC["row_id"]), V.MODEL_LABEL, V.MARKET_LABEL), gcfg)
+        ui.compact_table(GV.table(Gs, set(GC["row_id"]), V.MODEL_LABEL, V.MARKET_LABEL, V.MODEL_NOTES), gcfg)
         st.caption("Rates are re-derived from the stored sums. For rare events (props, combos, goal bands) the most "
                    "likely outcome is usually NO, so success is high by construction: read Brier and log loss.")
 

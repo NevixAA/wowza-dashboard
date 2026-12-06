@@ -292,6 +292,8 @@ def rate_table(d: pd.DataFrame, with_league: bool, settled_only: bool = False) -
     out["Yes diff (pp)"] = [fmt_diff(None if pd.isna(x) else 100 * x) for x in g["yes_diff"]]
     out["Yes n"] = [_int_text(x) for x in g["single_y_sum"]]
     out["Versions"] = g["versions"].astype(int)
+    from dashboard_data import predictions_view as V
+    out["Note"] = [V.model_note(m, k) for m, k in zip(g["model_id"], g["market"])]
     return out.reset_index(drop=True)
 
 

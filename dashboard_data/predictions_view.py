@@ -28,6 +28,7 @@ MODEL_LABEL = {
     "v9_corners": "v9 Corners",
     "v9_cards": "v9 Cards",
     "pro_bb_dc": "Pro score grid",
+    "pro_1x2_clean": "Pro clean 1X2 (learning only)",
     "pro_bb_combo": "Pro combos (no market price: hit rate only)",
 }
 #: The page's tabs: (title, model ids) - every model belongs to exactly one.
@@ -36,8 +37,21 @@ FAMILIES = [
     ("Player props", ("v9_props", "v9_props_challenger")),
     ("Corners & cards", ("v9_corners", "v9_cards")),
     ("Pro score grid", ("pro_bb_dc",)),
+    ("Pro clean 1X2", ("pro_1x2_clean",)),
     ("Pro combos", ("pro_bb_combo",)),
 ]
+#: A note shown BESIDE a model x market's rows and rates (owner 2026-12-05: label, never delete). The Pro score
+#: grid is fitted to v9's O1.5 / O2.5 / O3.5 / BTTS, which are symmetric in home and away: the fit identifies the
+#: draw and every total, never which side is stronger (Pro src/prediction_ledger_pro.py NOT_IDENTIFIED).
+FIX_DAY = "2026-12-05"
+MODEL_NOTES = {
+    ("pro_bb_dc", "1x2"): (f"Only D is a model output: a totals+BTTS fit cannot tell home from away. H/A before "
+                           f"{FIX_DAY} came from the fit's start point (home 1.35, away 1.15), not a model opinion; "
+                           f"from {FIX_DAY} they are stored missing. For a real H/D/A see Pro clean 1X2."),
+    ("pro_bb_dc", "team_ge4"): (f"Not a model output: a totals+BTTS fit cannot tell which side scores more. Rows "
+                                f"before {FIX_DAY} are not a model opinion; from {FIX_DAY} stored missing."),
+    ("pro_1x2_clean", "1x2"): "Learning only: no tip, no stake, no Telegram.",
+}
 MARKET_LABEL = {
     "ou15": "Over/Under 1.5", "ou25": "Over/Under 2.5", "ou35": "Over/Under 3.5", "btts": "Both teams to score",
     "ht_ou05": "Half-time O/U 0.5", "ht_ou15": "Half-time O/U 1.5",
@@ -55,6 +69,19 @@ SNAPSHOT_LABEL = {"first_sight": "First sight", "final": "Final (≤120 min befo
 
 def model_label(m) -> str:
     return MODEL_LABEL.get(str(m), str(m))
+
+
+def model_note(model_id, market) -> str:
+    """The note shown beside a model x market ('' when none)."""
+    return MODEL_NOTES.get((str(model_id), str(market)), "")
+
+
+def notes_for(rows: pd.DataFrame) -> list[str]:
+    """The distinct notes of the model x market pairs in `rows` (page captions), in MODEL_NOTES order."""
+    if rows is None or rows.empty:
+        return []
+    have = set(zip(rows["model_id"].astype(str), rows["market"].astype(str)))
+    return [f"{model_label(m)} · {market_label(k)}: {n}" for (m, k), n in MODEL_NOTES.items() if (m, k) in have]
 
 
 def market_label(m) -> str:
@@ -247,6 +274,7 @@ def pick_table(rows: pd.DataFrame) -> pd.DataFrame:
                       else outcome_text(st, None) for (_, _, h), st in zip(sides, r["outcome_status"])]
     out["Result"] = [result_text(x) for _, x in r.iterrows()]
     out["Model version"] = version_names(r)
+    out["Note"] = [model_note(m, k) for m, k in zip(r["model_id"], r["market"])]
     return out.reset_index(drop=True)
 
 
@@ -272,6 +300,7 @@ def prediction_table(rows: pd.DataFrame) -> pd.DataFrame:
     out["Result"] = [result_text(x) for _, x in r.iterrows()]
     out["Model version"] = version_names(r)
     out["Version id"] = r["model_version"].values
+    out["Note"] = [model_note(m, k) for m, k in zip(r["model_id"], r["market"])]
     return out.reset_index(drop=True)
 
 
@@ -335,4 +364,5 @@ def summary_display(s: pd.DataFrame, *, with_league: bool) -> pd.DataFrame:
         s = with_calibration(s)
     out["Avg probability (YES-type)"] = s["single_mean_p"].values
     out["Happened (YES-type)"] = s["single_rate"].values
+    out["Note"] = [model_note(m, k) for m, k in zip(s["model_id"], s["market"])]
     return out.reset_index(drop=True)

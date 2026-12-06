@@ -56,8 +56,9 @@ def rollup(d: pd.DataFrame, by: list[str]) -> pd.DataFrame:
     return g
 
 
-def table(d: pd.DataFrame, corrected: set, labels: dict, markets: dict) -> pd.DataFrame:
-    """Display table: one line per GW x league x model x version x market x line (selection groups summed)."""
+def table(d: pd.DataFrame, corrected: set, labels: dict, markets: dict, notes: dict | None = None) -> pd.DataFrame:
+    """Display table: one line per GW x league x model x version x market x line (selection groups summed).
+    `notes` {(model_id, market): text} adds a Note column beside the rates (labels, never removes, a row)."""
     if d.empty:
         return pd.DataFrame()
     ids = d.groupby(GROUP, dropna=False)["row_id"].apply(lambda s: bool(set(s) & corrected)).reset_index()
@@ -83,6 +84,7 @@ def table(d: pd.DataFrame, corrected: set, labels: dict, markets: dict) -> pd.Da
         "Pending": t["pending"].astype(int).values,
         "GW status": t["status"].map({"CLOSED": "closed", "OPEN": "open"}).values,
         "Correction": ["see corrections" if x else "" for x in t["row_id"]],
+        "Note": [(notes or {}).get((str(m), str(k)), "") for m, k in zip(t["model_id"], t["market"])],
     }).reset_index(drop=True)
 
 
