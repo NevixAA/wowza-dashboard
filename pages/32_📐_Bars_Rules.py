@@ -48,7 +48,8 @@ for k, (doc, err) in DOCS.items():
         st.warning(f"{err}. The parts that read it show '–'.")
 D = {k: v[0] for k, v in DOCS.items()}
 
-tab_bars, tab_rules, tab_tiers, tab_props = st.tabs(["Bars in force", "Rules", "Tiers per league", "Props"])
+tab_bars, tab_rules, tab_tiers, tab_props, tab_promo = st.tabs(["Bars in force", "Rules", "Tiers per league",
+                                                                 "Props", "Ledger promotion"])
 
 with tab_bars:
     from dashboard_data import production_view as PVW
@@ -125,6 +126,31 @@ with tab_props:
         ui.empty_state("NO_DATA", "No Clean Record props TOP-3 pick yet.")
     else:
         ui.compact_table(pf, height=520)
+
+with tab_promo:
+    from dashboard_data import ledger_promotion_view as LPV
+    ui.section_header("Ledger -> Tips promotion",
+                      "Owner rule 2026-12-04. A league x model x market x side cell of the prediction ledger becomes a "
+                      "CANDIDATE only when, on live first-sight rows since the Clean Record start: (1) 150+ settled, "
+                      "(2) ROI > 0 at the captured pre-match price (tip_truth: 3+ books for team markets) at its bar, "
+                      "(3) CLV >= 0, (4) hit rate >= model-expected, (5) props YES side only. PROPOSALS ONLY: nothing "
+                      "joins TOP-3 or is staked from here.")
+    _rep = LPV.load_latest()
+    if _rep is None:
+        ui.empty_state("NO_DATA", "No report yet: output/ledger_promotion/latest.json is missing "
+                                  "(scripts/ledger_promotion_report.py, weekly).")
+    else:
+        ui.metric_grid(LPV.tiles(_rep), per_row=5)
+        _st = st.multiselect("Status", list(LPV.STATUSES), default=["CANDIDATE", "NEAR"], key="lp_status")
+        _cf = LPV.cells_frame(_rep, tuple(_st) if _st else LPV.STATUSES)
+        if _cf.empty:
+            ui.empty_state("NO_DATA", "No cell with the chosen status.")
+        else:
+            ui.compact_table(_cf, {"Failing": ui.text_col("Failing", width="large")}, height=520)
+        st.caption(f"Report {_rep['generated_at']} · Clean Record from {_rep['clean_record_start_utc']}. Bar basis "
+                   "APPROVED = the owner-applied bar; GRID_IN_SAMPLE = the best bar of the existing grid on these "
+                   "same rows (in-sample, never served). NO_PRICE = rows with no captured price, never filled. "
+                   "ROI and CLV are aggregates; no price is shown.")
 
 from utils.disclaimer import disclaimer_footer  # noqa: E402
 disclaimer_footer()

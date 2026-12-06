@@ -121,6 +121,10 @@
    "bytes": 8793
   },
   {
+   "path": "dashboard_data/ledger_promotion_view.py",
+   "bytes": 3269
+  },
+  {
    "path": "dashboard_data/live_view.py",
    "bytes": 8391
   },
@@ -1790,6 +1794,13 @@
    "bytes": 1238744,
    "pages": [
     "pages/18_🔧_League_Research.py"
+   ]
+  },
+  {
+   "path": "output/ledger_promotion/latest.json",
+   "bytes": 1155395,
+   "pages": [
+    "pages/32_📐_Bars_Rules.py"
    ]
   },
   {
