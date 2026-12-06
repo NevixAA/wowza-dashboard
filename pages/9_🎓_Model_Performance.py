@@ -10,8 +10,11 @@ and it is shown first, at full size, with its n and its z. A dashboard that buri
 measuring — it is marketing.
 
 Visual redesign 2026-10-25 (stage 3): one card per finding (one main number, its n and the evidence kind
-beside it), section headers instead of dividers, and the v11 / Pro reads cached for five minutes (they were
+beside it), section headers instead of dividers, and the v11 read cached for five minutes (it was
 re-fetched on every widget interaction). PRESENTATION ONLY — every value from the same adapter call.
+LIVE PROOF ONLY (owner 2026-12-05): section "3 · Does retraining help?" is removed. It showed a stale Pro
+walk-forward backtest (pro.shadow_learning, data last updated 2026-09-24), and backtests prove nothing. The
+fantasy section is now 3.
 """
 import sys
 from pathlib import Path
@@ -26,22 +29,17 @@ _require_tier("admin")  # tier guard (dashboard_access.PAGES), 2026-10-18
 
 import dashboard_ui as ui  # noqa: E402
 from src.tier_labels import TIER_LABEL  # noqa: E402
-from dashboard_data import fantasy, pro, v9, v11  # noqa: E402
+from dashboard_data import fantasy, v9, v11  # noqa: E402
 from dashboard_data import clean_record as CR  # noqa: E402
 
 st.set_page_config(page_title="Wowza | Model performance", page_icon="🎓", layout="wide")
 
 
-@st.cache_data(ttl=300, show_spinner="Reading v11 and Pro…")
+@st.cache_data(ttl=300, show_spinner="Reading v11…")
 def _remote() -> dict:
-    """The two remote reads (v11 residual, Pro walk-forward), once per five minutes."""
+    """The remote read (v11 residual), once per five minutes."""
     r = v11.residual() if v11.available() else {"available": False, "why": v11.absent_reason()}
-    if pro.available():
-        sl = pro.shadow_learning()
-        pro_absent = None
-    else:
-        sl, pro_absent = {}, pro.absent_reason()
-    return {"residual": r, "shadow_learning": sl, "pro_absent": pro_absent}
+    return {"residual": r}
 
 
 cal = v9.calibration(record=CR.BEFORE)          # the pre-repair models (old models and tiers)
@@ -194,40 +192,8 @@ else:
     with st.expander("Residual table — every segment"):
         ui.table(d)
 
-# ═══ 3 · does retraining help ═══════════════════════════════════════════════════════════════════
-ui.section_header("3 · Does retraining help?")
-if R["pro_absent"]:
-    ui.empty_state("NOT_CONNECTED", R["pro_absent"])
-else:
-    sl = R["shadow_learning"]
-    if not sl.get("available"):
-        ui.empty_state("NO_DATA", sl.get("why", "no walk-forward results"))
-    else:
-        v = sl["variants"]
-        st.markdown(
-            "This is the one clearly positive result on the page, and it is positive in the way "
-            "real effects are: small, and consistent across independent months."
-        )
-        best = sl.get("best_by_logloss")
-        items = sorted(v.items())
-        for i in range(0, len(items), 3):
-            for c, (name, m) in zip(st.columns(3), items[i:i + 3]):
-                ui.metric_card("Log loss", f"{m['log_loss']:.5f}", title=name.title(),
-                               supporting=[("AUC", f"{m.get('auc', float('nan')):.4f}")],
-                               status=ui.status_chip("PASS", label="BEST BY LOG LOSS") if name == best else "",
-                               evidence=ui.evidence_badge("WALK-FORWARD", None, span=f"{sl['months']} months"),
-                               container=c)
-        if "frozen" in v and "canonical" in v:
-            st.markdown(
-                f"**Retraining wins.** A model retrained on the canonical store scores "
-                f"{v['canonical']['log_loss']:.5f} against {v['frozen']['log_loss']:.5f} for one "
-                f"left frozen, across {sl['months']} walk-forward months. The consequence is a "
-                f"rule: **never delete old data.** Every window, decay and filter experiment that "
-                f"threw history away lost to simply keeping it."
-            )
-
-# ═══ 4 · fantasy, on its own scale ══════════════════════════════════════════════════════════════
-ui.section_header("4 · Fantasy — against a public benchmark")
+# ═══ 3 · fantasy, on its own scale ═══════════════════════════════════════════════════════════════
+ui.section_header("3 · Fantasy — against a public benchmark")
 b = fantasy.benchmark()
 if not b.get("available"):
     ui.empty_state("NO_DATA", b.get("why", "no benchmark yet"))
