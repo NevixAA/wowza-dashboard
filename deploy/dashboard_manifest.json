@@ -2077,6 +2077,14 @@
    ]
   },
   {
+   "path": "output/threshold_proposals/bars_monthly_hist/latest.json",
+   "bytes": 33950,
+   "pages": [
+    "pages/22_🏭_Production.py",
+    "pages/32_📐_Bars_Rules.py"
+   ]
+  },
+  {
    "path": "output/threshold_proposals/bars_oddsapi_hist/latest.json",
    "bytes": 36433,
    "pages": [
