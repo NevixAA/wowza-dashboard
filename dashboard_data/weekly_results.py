@@ -270,7 +270,7 @@ def props_rate_table(d: pd.DataFrame, with_league: bool, settled_only: bool = Fa
 
 def rate_table(d: pd.DataFrame, with_league: bool, settled_only: bool = False) -> pd.DataFrame:
     """Display table: (League,) Model, Market, Settled, Pending, Pick success %, Pick expected %, Pick diff (pp),
-    Brier, Yes happened %, Yes expected %, Yes diff (pp), Yes n, Versions. Rates as text with one decimal (Brier
+    Brier, Yes happened %, Yes expected %, Yes diff (pp), Yes n, Versions, Note. Rates as text with one decimal (Brier
     three); a rate with nothing settled is '–' (the Yes columns: nothing single-settled)."""
     by = (["league"] if with_league else []) + ["model_id", "market"]
     g = rates(d, by)
@@ -278,7 +278,7 @@ def rate_table(d: pd.DataFrame, with_league: bool, settled_only: bool = False) -
         g = g[g["settled"] > 0]
     if g.empty:
         return pd.DataFrame(columns=(["League"] if with_league else []) + ["Model", "Market"] + RATE_COLUMNS
-                            + ["Versions"])
+                            + ["Versions", "Note"])
     _, mk = _labels()
     out = pd.DataFrame({"League": g["league"]} if with_league else {})
     out["Model"] = g["model_id"].map(model_label)
