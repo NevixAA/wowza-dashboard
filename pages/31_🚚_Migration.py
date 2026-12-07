@@ -92,6 +92,9 @@ if ci is not None:
                       "The server job server_ci runs the checks GitHub Actions ran (tests, gates, ratchet, upgrades-wait; "
                       "v11 tests; product test) and posts each result to the PR as a commit status. Last 24 h: "
                       + (", ".join(f"{k} {v}" for k, v in sorted(c24.items())) or "no result") + ".")
+    nl = V.nightly_line(DOC)          # the nightly full suite on the server (job ci_nightly, 2026-12-06)
+    if nl:
+        st.caption(nl)
     if not ci.get("available"):
         st.caption(f"Server CI summary not available: {ci.get('problem', '–')}. Results are missing, not OK.")
     else:

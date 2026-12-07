@@ -225,3 +225,22 @@ def ci_frame(doc: dict) -> pd.DataFrame:
                      "Check": r.get("context"), "Result": r.get("state"), "Minutes": r.get("minutes"),
                      "When": fmt_time(r.get("finished_utc"))})
     return pd.DataFrame(rows, columns=CI_COLS)
+
+
+def nightly_line(doc: dict) -> str | None:
+    """One sentence on the nightly full suite (job ci_nightly, 2026-12-06), or None when the status file has no
+    'ci.nightly' block. Missing values stay '–'; a run that has not reported is said so, never shown as OK."""
+    n = ((doc or {}).get("ci") or {}).get("nightly")
+    if n is None:
+        return None
+    if not n.get("available"):
+        return f"Nightly full suite (ci_nightly): not available - {n.get('problem') or MISSING}. Missing, not OK."
+    c = n.get("counts") or {}
+    counts = ", ".join(f"{c[k]} {k}" for k in ("passed", "failed", "errors", "skipped") if k in c) or MISSING
+    mins = n.get("minutes")
+    extra = (" Timed out." if n.get("timed_out") else "") + ("" if n.get("tree_clean") else " Tree NOT clean.")
+    failed = n.get("failed_tests") or []
+    return (f"Nightly full suite (ci_nightly) on main {n.get('sha7') or MISSING}: {n.get('state') or MISSING} - "
+            f"{counts}; {f'{mins:.0f} min' if isinstance(mins, (int, float)) else MISSING}; finished "
+            f"{fmt_time(n.get('finished_utc'))}.{extra}"
+            + (f" Failed: {', '.join(failed[:5])}" + (" ..." if len(failed) > 5 else "") if failed else ""))
