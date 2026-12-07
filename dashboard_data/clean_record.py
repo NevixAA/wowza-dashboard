@@ -225,7 +225,11 @@ def team_split(settled: pd.DataFrame) -> dict:
 def team_summaries(settled: pd.DataFrame) -> dict:
     """{record: {'staked': summary, 'all': summary}} over today_view.load_settled() rows. 'staked' = THE
     staked definition (src/staked.py, a recorded policy stake > 0); 'all' = every settled tip, staked or not,
-    flat 1u (TOP-3: 0.5% flat stake from 2026-11-21)."""
+    flat 1u (TOP-3: 0.5% flat stake from 2026-11-21). A VOID tip (P/L 0) is not a settled bet (owner 2026-12-05):
+    today_view.load_settled() already leaves it out; the same mask is applied here for any other frame."""
+    from src import tip_corrections as TC
+    if settled is not None and len(settled):
+        settled = settled[TC.team_counted(settled, result="_result", pnl="_pnl")]
     sp = team_split(settled)
     out = {}
     for rec in RECORDS:

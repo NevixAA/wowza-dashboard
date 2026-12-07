@@ -114,9 +114,12 @@ def staked_settled(out_dir=None) -> pd.DataFrame:
 
 def load_settled(out_dir=None) -> pd.DataFrame:
     """Every settled live row on every staked market since the cutoff (all tiers; callers split), each
-    labelled with its recorded policy stake (src/staked.py): `_stake_status`, `_stake_units`, `_staked`."""
+    labelled with its recorded policy stake (src/staked.py): `_stake_status`, `_stake_units`, `_staked`.
+    Settled = a WIN / LOSS with a P/L: a VOID tip (P/L 0) is never a settled bet (owner 2026-12-05 "leave voids
+    out", src/tip_corrections.team_counted), so every count, hit rate and ROI read from here leaves it out."""
     import config
     from src import staked as S
+    from src import tip_corrections as TC
     parts = []
     cut = pd.Timestamp(getattr(config, "PERFORMANCE_CUTOFF_DATE", "1970-01-01"))
     records = S.load_records(_out(out_dir))
@@ -146,7 +149,7 @@ def load_settled(out_dir=None) -> pd.DataFrame:
                          _mkt=d[mkc].astype(str) if mkc and mkc in d.columns else const,
                          _stake_status=lab["stake_status"], _stake_units=lab["stake_units"],
                          _staked=S.is_staked(lab))
-            parts.append(d[d["_pnl"].notna() & (d["_dt"] >= cut)][SETTLED_COLS])
+            parts.append(d[TC.team_counted(d) & d["_pnl"].notna() & (d["_dt"] >= cut)][SETTLED_COLS])
         except Exception:                                             # noqa: BLE001 — a viewer never dies on one file
             continue
     return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=SETTLED_COLS)
@@ -164,7 +167,11 @@ def upcoming_staked_ou(plan: pd.DataFrame) -> int:
 def performance(settled: pd.DataFrame, today=None) -> dict:
     """Staked headline figures (THE definition: `_staked`). `pnl` is flat 1u per staked bet (the
     ledgers' convention, labelled "flat 1u"); `stake_pnl` / `stake_units` are the P/L and units at the
-    stake the policy recorded (notional 100-unit bankroll). `unstaked_*` = every other settled tip."""
+    stake the policy recorded (notional 100-unit bankroll). `unstaked_*` = every other settled tip. A VOID
+    (P/L 0) is not a settled bet: out of n, win rate and ROI (owner 2026-12-05; load_settled already drops it)."""
+    from src import tip_corrections as TC
+    if len(settled):
+        settled = settled[TC.team_counted(settled, result="_result", pnl="_pnl")]
     staked = settled[settled["_staked"].astype(bool)] if "_staked" in settled.columns else settled.iloc[0:0]
     paper = settled.drop(index=staked.index)
     n = int(len(staked))

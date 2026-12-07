@@ -319,11 +319,16 @@ def results_image(day: str) -> list[bytes]:
         return []
     y["_t"] = y["tier"].map({"QUALIFIED": 0, "SNIPER": 0, "MARKSMAN": 1, "VALUABLE": 2})
     y = y.sort_values(["_t", "market", "match"])
-    st = y[_staked(y) & y["pnl"].notna()]
-    pp = y[~_staked(y) & y["pnl"].notna()]
+    # settled = WIN / LOSS: a VOID row is listed below (P/L 0) but never counted (owner 2026-12-05 "leave voids out")
+    from src import tip_corrections as TC
+    ok = TC.team_counted(y)
+    st = y[_staked(y) & ok]
+    pp = y[~_staked(y) & ok]
+    nv = int((_staked(y) & TC.team_void(y)).sum())
     wins = int((st["result"] == "WIN").sum())
     by_mkt = " · ".join(f"{k} {U.fmt(U.total(g['pnl']))}" for k, g in st.groupby("market"))
-    subtitle = (f"Staked ({STAKED_TEXT}): {wins}W-{len(st) - wins}L, {U.fmt(U.total(st['pnl']))}"
+    subtitle = (f"Staked ({STAKED_TEXT}): {wins}W-{len(st) - wins}L" + (f" ({nv} void)" if nv else "")
+                + f", {U.fmt(U.total(st['pnl']))}"
                 + (f"  ({by_mkt})" if by_mkt else "")
                 + (f"   ·   not staked {U.fmt(U.total(pp['pnl']))} on {len(pp)}" if len(pp) else "")
                 + f".  {GAP_EXPLAINER}")
@@ -349,7 +354,8 @@ def record_image(today: str) -> list[bytes]:
     if d.empty:
         return []
     cut = str(config.PERFORMANCE_CUTOFF_DATE)[:10]   # configured cutoff; absent = AttributeError, not 1970
-    d = d[(d["date"] >= cut) & d["pnl"].notna()]
+    from src import tip_corrections as TC                   # a VOID is not a settled bet (owner 2026-12-05)
+    d = d[(d["date"] >= cut) & TC.team_counted(d)]
     week = (pd.Timestamp(today) - pd.Timedelta(days=7)).strftime("%Y-%m-%d")
     cols = [("Market", 170), ("Bets", 70), ("Won-Lost", 110), ("Hit", 70), ("Break-even", 110),
             ("P/L all", 100), ("P/L 7 days", 110)]
@@ -1170,6 +1176,8 @@ def scoreboard_images() -> list[bytes]:
 # ── Weekly ────────────────────────────────────────────────────────────────────
 
 def _market_rows(d: pd.DataFrame) -> list[dict]:
+    from src import tip_corrections as TC
+    d = d[TC.team_counted(d)] if len(d) else d                # settled = WIN / LOSS; a VOID is never a bet
     rows = []
     sm = _staked(d)
     for band, keep, stripe, paper in ((f"Staked — {STAKED_TEXT}", sm, TIER_COLOUR["SNIPER"], False),
@@ -1198,7 +1206,8 @@ def week_images(today: str) -> list[bytes]:
     if d.empty:
         return []
     start = (pd.Timestamp(today) - pd.Timedelta(days=7)).strftime("%Y-%m-%d")
-    w = d[(d["date"] >= start) & (d["date"] < today) & d["pnl"].notna()]
+    from src import tip_corrections as TC                   # a VOID is not a settled bet (owner 2026-12-05)
+    w = d[(d["date"] >= start) & (d["date"] < today) & TC.team_counted(d)]
     if w.empty:
         return []
     span = f"{pd.Timestamp(start):%d %b} – {pd.Timestamp(today) - pd.Timedelta(days=1):%d %b}"

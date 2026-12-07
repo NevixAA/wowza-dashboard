@@ -862,6 +862,8 @@ def print_ledger() -> None:
     if scored.empty:
         return
     scored["pnl"] = pd.to_numeric(scored["pnl"], errors="coerce")
+    from src import tip_corrections as TC        # a VOID (P/L 0) is not a resolved bet (owner 2026-12-05)
+    scored = scored[TC.team_counted(scored)]
 
     print("\n" + "=" * 55)
     print("  TIER PERFORMANCE  (resolved bets only)")

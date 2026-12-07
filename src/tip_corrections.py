@@ -123,6 +123,31 @@ def is_void(df: pd.DataFrame | None) -> pd.Series:
     return df.get("result", pd.Series("", index=df.index)).fillna("").astype(str).str.strip().str.upper().eq(VOID)
 
 
+# ── team tips: bets_ledger.csv / side_bets_ledger.csv (owner 2026-12-05 "yes, leave voids out there too") ────────
+def team_void(df: pd.DataFrame | None, result: str = "result", pnl: str = "pnl") -> pd.Series:
+    """Team-tip rows graded VOID. The team settlers write result VOID with P/L 0, and no other result carries a
+    P/L of exactly 0 (O/U 2.5, BTTS, O/U 1.5, O/U 3.5 have no push line), so either mark is the same fact: a frame
+    that carries only one of the two columns is still read right."""
+    if df is None or not len(df):
+        return pd.Series(False, index=df.index if df is not None else pd.RangeIndex(0), dtype=bool)
+    v = pd.Series(False, index=df.index)
+    if result in df.columns:
+        v |= df[result].fillna("").astype(str).str.strip().str.upper().eq(VOID)
+    if pnl in df.columns:
+        v |= pd.to_numeric(df[pnl], errors="coerce").eq(0)
+    return v
+
+
+def team_counted(df: pd.DataFrame | None, result: str = "result", pnl: str = "pnl") -> pd.Series:
+    """THE settled-bet mask of a team-tip frame: a recorded P/L and not VOID. A VOID tip stays a row (P/L 0, shown
+    on results lists) but is never a settled bet: out of every settled count, hit-rate and ROI denominator."""
+    if df is None or not len(df):
+        return pd.Series(False, index=df.index if df is not None else pd.RangeIndex(0), dtype=bool)
+    if pnl not in df.columns:
+        raise KeyError(f"team_counted: no P/L column {pnl!r}")
+    return pd.to_numeric(df[pnl], errors="coerce").notna() & ~team_void(df, result, pnl)
+
+
 def changes(df: pd.DataFrame | None, ledger: str, out_dir=None, actions: dict | None = None) -> pd.DataFrame:
     """The picks whose result the VOID corrections change: pick_id, league_week_id, action, old result, new result.
     No P/L and no price column (a winning flat P/L is the price minus 1)."""

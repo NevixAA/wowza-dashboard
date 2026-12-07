@@ -152,7 +152,10 @@ def performance(days: int | None = None, record: str | None = None) -> dict:
                       source=dd["source"] if "source" in dd.columns else None,
                       dt=dd["match_date"].dt.tz_convert(None) if "match_date" in dd.columns else None,
                       league=dd["league"] if "league" in dd.columns else None, pnl=dd.get("pnl"))
-    staked_all = dd[smask.to_numpy()].assign(_stake_units=lab.loc[smask.to_numpy(), "stake_units"].to_numpy())
+    # a VOID (P/L 0) is not a settled bet (owner 2026-12-05 "leave voids out"): out of n, hit and ROI
+    from src import tip_corrections as TC
+    smask = smask.to_numpy() & TC.team_counted(dd).to_numpy() if len(dd) else smask.to_numpy()
+    staked_all = dd[smask].assign(_stake_units=lab.loc[smask, "stake_units"].to_numpy())
     for track, g in s.groupby(s.get("model_type", "unknown")):
         tiers = {}
         for tier, t in g.groupby(s.loc[g.index].get("signal_tier", "unknown")):

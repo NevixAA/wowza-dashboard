@@ -19,7 +19,9 @@ SAME ROWS AND BASES AS THE REST OF THE APP - nothing here is a new definition:
             and are excluded from every all-league total
   upcoming  telegram_bot.tips_table.tips_rows() over tip days today..+7 (src/tip_day.py) - the sent
             tips board, so a paper league shows none
-  hit       won / settled (a void counts as settled and not won) - the dashboard's (pnl > 0).mean()
+  hit       won / settled. A VOID tip (P/L 0) is never a settled bet (owner 2026-12-05 "leave voids out"): it
+            stays a row (recent tips, P/L 0) and is counted apart as `void`, out of tips, hit, ROI and the
+            averages (src/tip_corrections.team_counted - the same mask as the Dashboard, Clean Record, Telegram)
 
 MODEL PROBABILITY. Side-market ledger rows record model_prob. The O/U 2.5 ledger does not; there
 v9's edge is model_prob - 1/odds (src/betting.py), so model_prob = 1/odds + edge_pct/100 - derived,
@@ -36,6 +38,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from src import tip_corrections as TC
 from src import units as U
 from src.tier_labels import PAPER_TIER_LABEL
 
@@ -197,21 +200,25 @@ def research_regime(league: str, reg: dict) -> str:
 
 # ── aggregation ───────────────────────────────────────────────────────────────────────────────
 def summarise(g: pd.DataFrame) -> dict:
-    """n, W, L, voids, hit, ROI, P/L, avg odds, avg edge, avg model probability, avg implied."""
+    """n, W, L, voids, hit, ROI, P/L, avg odds, avg edge, avg model probability, avg implied. `tips` = settled
+    bets (WIN / LOSS); a VOID is counted in `void` only - never in tips, hit, ROI or the averages."""
+    vd = int(TC.team_void(g).sum()) if len(g) else 0
+    g = g[TC.team_counted(g)] if len(g) else g
     n = int(len(g))
     if n == 0:
-        return {"tips": 0, "won": 0, "lost": 0, "void": 0, "hit": float("nan"), "roi": float("nan"),
+        return {"tips": 0, "won": 0, "lost": 0, "void": vd, "hit": float("nan"), "roi": float("nan"),
                 "pl": 0.0, "avg_odds": float("nan"), "avg_edge": float("nan"),
                 "avg_model_prob": float("nan"), "avg_implied": float("nan")}
     pnl = g["pnl"]
     won, lost = int((pnl > 0).sum()), int((pnl < 0).sum())
     pl = U.total(pnl)
-    return {"tips": n, "won": won, "lost": lost, "void": n - won - lost, "hit": won / n, "roi": pl / n,
+    return {"tips": n, "won": won, "lost": lost, "void": vd, "hit": won / n, "roi": pl / n,
             "pl": pl, "avg_odds": float(g["odds"].mean()), "avg_edge": float(g["edge_pct"].mean()),
             "avg_model_prob": float(g["model_prob"].mean()), "avg_implied": float(g["implied"].mean())}
 
 
 def _best_worst(st: pd.DataFrame) -> tuple[str, str]:
+    st = st[TC.team_counted(st)] if len(st) else st         # a VOID is not a settled tip (owner 2026-12-05)
     if st.empty:
         return "–", "–"
     m = st.groupby("mkt")["pnl"].agg(size="size", sum=U.total)
@@ -258,8 +265,8 @@ def overview(d: pd.DataFrame, today: str, up: pd.DataFrame | None = None, rat: d
                      "state": state, "state_detail": state_detail,
                      "regime": research_regime(lg, reg or {}),
                      **s,
-                     "pl_7d": U.total(w7["pnl"]), "tips_7d": int(len(w7)),
-                     "valuable_tips": int(len(v)), "valuable_pl": U.total(v["pnl"]),
+                     "pl_7d": U.total(w7["pnl"]), "tips_7d": int(TC.team_counted(w7).sum()) if len(w7) else 0,
+                     "valuable_tips": int(TC.team_counted(v).sum()) if len(v) else 0, "valuable_pl": U.total(v["pnl"]),
                      "upcoming": int(up_n.get(lg, 0)),
                      "best_market": best, "worst_market": worst,
                      "paper": bool(config.is_paper_league(lg))})
@@ -356,7 +363,8 @@ def last_week(d: pd.DataFrame, today: str) -> pd.DataFrame:
         s = summarise(g[g["staked"]])
         v = g[g["tier"] == "VALUABLE"]
         rows.append({"league": lg, "paper": bool(config.is_paper_league(lg)), **s,
-                     "valuable_tips": int(len(v)), "valuable_pl": U.total(v["pnl"])})
+                     "valuable_tips": int(TC.team_counted(v).sum()) if len(v) else 0,
+                     "valuable_pl": U.total(v["pnl"])})
     out = pd.DataFrame(rows)
     if out.empty:
         return out
