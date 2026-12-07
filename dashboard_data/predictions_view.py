@@ -50,6 +50,10 @@ MODEL_NOTES = {
                            f"from {FIX_DAY} they are stored missing. For a real H/D/A see Pro clean 1X2."),
     ("pro_bb_dc", "team_ge4"): (f"Not a model output: a totals+BTTS fit cannot tell which side scores more. Rows "
                                 f"before {FIX_DAY} are not a model opinion; from {FIX_DAY} stored missing."),
+    ("pro_bb_dc", "correct_score"): (f"Only symmetric scores (0-0, 1-1, ..) and 'other' are a model output: a "
+                                     f"totals+BTTS fit cannot tell 2-1 from 1-2. Asymmetric scores before {FIX_DAY} "
+                                     f"came from the fit's start point (home 1.35, away 1.15), not a model opinion; "
+                                     f"from {FIX_DAY} they are stored missing and each kept score is scored on its own."),
     ("pro_1x2_clean", "1x2"): "Learning only: no tip, no stake, no Telegram.",
 }
 MARKET_LABEL = {

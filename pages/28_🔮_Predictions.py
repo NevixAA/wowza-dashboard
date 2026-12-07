@@ -150,7 +150,8 @@ else:
                     st.caption("Correct score: probability of each exact score (rows = home goals).")
                     ui.compact_table(grid, {c: ui.pct_col(c) for c in grid.columns if c.startswith("Away")})
                 fam = fam[fam["market"] != "correct_score"] if not grid.empty else fam
-                cs = rows[(rows["model_id"] == "pro_bb_dc") & (rows["market"] == "correct_score") & rows["pick"]]
+                cs = rows[(rows["model_id"] == "pro_bb_dc") & (rows["market"] == "correct_score") & rows["pick"]
+                          & (rows["q_size"].astype(int) > 1)]          # a full grid only (not the 2026-12-05 kept cells)
                 if len(cs):
                     r0 = cs.iloc[0]
                     st.caption(f"Most likely score {r0['selection']} ({r0['probability']:.1%}) · "

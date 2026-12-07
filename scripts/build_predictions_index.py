@@ -26,6 +26,10 @@ Scoring, per QUESTION (one model version x market x line x fixture x player x sn
     one question: pick = the most likely selection; log loss = -ln p(outcome that happened); Brier = binary
     (p-y)^2 of one selection for a two-way question, the multi-class sum for 1X2 and correct score. Scored
     only when every row settled and exactly one selection happened.
+  * a Pro correct-score question that carries no asymmetric cell (Pro from 2026-12-05: a totals+BTTS fit identifies
+    the grid only up to a home/away swap, so 2-1 / 1-2 etc. are stored missing) is NOT a full distribution: each
+    kept cell (k-k, 'other') is its own binary question, like grid 1X2 D. Scoring the kept cells as one question
+    would score it only when the result happened to be symmetric.
   * a single-selection question (player props YES, Pro goal bands, team 4+, combos) is binary on its row:
     pick = YES when p >= 0.5 else NO; log loss and Brier binary.
 Single-selection questions also carry calibration sums (single_p_sum / single_y_sum over single_settled): the
@@ -87,6 +91,13 @@ EPS = PL.EPS
 _PAIR = {"OVER", "UNDER", "YES", "NO"}
 _SIDE_OU = re.compile(r"^(HOME|AWAY)_(OVER|UNDER)$")
 _1X2 = {"H", "D", "A"}
+_CS_CELL = re.compile(r"^(\d+)-(\d+)$")
+
+
+def cs_asymmetric(selection) -> bool:
+    """A correct-score cell h-a with h != a (identified only up to a home/away swap by a totals+BTTS fit)."""
+    m = _CS_CELL.match(str(selection))
+    return bool(m) and m.group(1) != m.group(2)
 
 
 def clean_record_start(path: Path = CLEAN_CFG) -> pd.Timestamp:
@@ -158,6 +169,12 @@ def score(rows: pd.DataFrame) -> pd.DataFrame:
     d["ledger_only"] = d["payload_version"].str.contains("ledger_only:", regex=False).fillna(False)
     d["_side"] = [question_side(m, s) for m, s in zip(d["market"], d["selection"])]
     qkey = ["repo", "model_id", "model_version", "market", "line", "fixture_ref", "player_id", "snapshot", "_side"]
+    cs = d["market"] == "correct_score"
+    if cs.any():                 # partial grid (no asymmetric cell kept) -> one binary question per kept cell
+        asym = pd.Series([cs_asymmetric(s) for s in d.loc[cs, "selection"]], index=d.index[cs])
+        full = asym.groupby([d.loc[cs, k] for k in qkey], sort=False, dropna=False).transform("any")
+        part = full.index[~full.astype(bool)]
+        d.loc[part, "_side"] = d.loc[part, "selection"].astype(str)
     d["_qid"] = d.groupby(qkey, sort=False, dropna=False).ngroup()
     g = d.groupby("_qid", sort=False)
     d["q_size"] = g["probability"].transform("size").astype(int)
