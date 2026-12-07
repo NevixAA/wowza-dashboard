@@ -2069,6 +2069,15 @@
    ]
   },
   {
+   "path": "output/threshold_proposals/bars_ht_study/latest.json",
+   "bytes": null,
+   "optional": true,
+   "pages": [
+    "pages/22_🏭_Production.py",
+    "pages/32_📐_Bars_Rules.py"
+   ]
+  },
+  {
    "path": "output/threshold_proposals/bars_monthly/latest.json",
    "bytes": null,
    "optional": true,

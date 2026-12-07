@@ -56,6 +56,11 @@ MARKET_SIDES = {"over25_over": ("over25", "yes"), "over25_under": ("over25", "no
                 "ht_over05_over": ("ht_over05", "yes"), "ht_over15_over": ("ht_over15", "yes")}
 OVER_DIRECTION = {"over25_over", "btts_yes", "over15_over", "over35_over",
                   "ht_over05_over", "ht_over15_over"}   # BTTS Yes counts as Over
+#: HT UNDER study family (owner 2026-12-04: "HT Under 0.5 (0-0 at half time), also HT Under 1.5"): the Under side
+#: of the same first-half two-sided pairs. STUDY ONLY (scripts/ht_study.py): kept OUT of MARKET_SIDES so every
+#: existing run (FINAL, monthly job, P11) keeps its families and its Holm family size unchanged.
+HT_STUDY_SIDES = {"ht_over05_under": ("ht_over05", "no"), "ht_over15_under": ("ht_over15", "no")}
+ALL_SIDES = {**MARKET_SIDES, **HT_STUDY_SIDES}
 
 OFF_THIN = "INSUFFICIENT_BETS"
 OFF_POOL = "OWN_DATA_TOO_THIN"
@@ -92,7 +97,7 @@ def lw_of(cfg) -> tuple:
 def family_frame(u: pd.DataFrame, mside: str) -> pd.DataFrame:
     """Priced rows of one market-side with the side's model probability, fair probability, odds, closing
     odds and outcome. Rows without a real pair, an outcome or a probability are excluded, never filled."""
-    market, side = MARKET_SIDES[mside]
+    market, side = ALL_SIDES[mside]
     d = u[(u["market"] == market) & u["yes"].notna() & u["no"].notna() & u["y"].notna() & u["p"].notna()].copy()
     fair = np.array([power_devig(float(a), float(b)) for a, b in zip(d["yes"], d["no"])], dtype=object)
     ok = np.array([f is not None for f in fair], dtype=bool)
@@ -630,14 +635,15 @@ def top3_summary(t: pd.DataFrame) -> dict:
 
 # ── phase 1: SELECT (choices frozen and committed before FINAL is read) ───────────────────
 
-def load_families(universe_dir: Path) -> list[tuple]:
+def load_families(universe_dir: Path, msides=None) -> list[tuple]:
+    """(family frame, track, mside) per track x market-side; msides None = MARKET_SIDES (every existing run)."""
     fams = []
     for track in ("standard", "new_format"):
         p = universe_dir / f"universe_{track}.parquet"
         if not p.exists():
             continue
         u = pd.read_parquet(p)
-        for mside in MARKET_SIDES:
+        for mside in (MARKET_SIDES if msides is None else msides):
             fams.append((family_frame(u, mside), track, mside))
     return fams
 

@@ -52,6 +52,12 @@ BOOK_ORDER = ("bet365", "pinnacle")
 BOOK_FALLBACK_BY_MARKET: dict = {}
 #: the owner's O1 fallback order (2026-11-18), the only fallback books any protocol may name
 O1_FALLBACK_BOOKS = ("williamhill", "onexbet", "ladbrokes_uk")
+#: STUDY-ONLY first-half fallback (owner 2026-12-04: "for first-half prices, allow extra books for the STUDY only,
+#: tried AFTER the approved order"): HT markets only, after Bet365 > Pinnacle > William Hill > 1xBet > Ladbrokes,
+#: in the owner's order. Read only when a caller passes study_ht=True (scripts/ht_study.py). Never used by serving
+#: prices or the TOP-3 price check (src/reference_price, src/top3_league: 3+ two-sided books, untouched).
+HT_STUDY_MARKETS = ("ht_over05", "ht_over15")
+HT_STUDY_EXTRA_BOOKS = ("livescorebet", "virginbet", "gtbets", "leovegas", "livescorebet_eu")
 #: the exact provider line of each universe market (None = no line: BTTS). ht_*: the FIRST-HALF line (tier HTB)
 LINE_OF = {"over15": 1.5, "over25": 2.5, "over35": 3.5, "btts": None, "ht_over05": 0.5, "ht_over15": 1.5}
 SRC_OWN, SRC_HIST = "own", "oddsapi_hist"
@@ -160,7 +166,7 @@ def _valid_pairs(pairs: pd.DataFrame, fixture_dates: pd.Series, stats: dict, bet
 
 def pick_pairs(pairs: pd.DataFrame, fixture_dates: pd.Series, stats: dict | None = None,
                bet_role: bool = False, fallback: dict | None = None,
-               drop_midnight: bool = False) -> pd.DataFrame:
+               drop_midnight: bool = False, study_ht: bool = False) -> pd.DataFrame:
     """Per (fixture_id, market): the first book of BOOK_ORDER with a provable pre-kickoff pair; its EARLIEST
     pair is the bet-time price, its LATEST the closing pair (src.league_bars.snapshot_pairs timing).
     fixture_dates: {fixture_id: our match date}. A pair whose provider kickoff is unknown or outside the
@@ -173,8 +179,8 @@ def pick_pairs(pairs: pd.DataFrame, fixture_dates: pd.Series, stats: dict | None
     fallback: {market: books tried after BOOK_ORDER} for this call (None = the module's BOOK_FALLBACK_BY_MARKET).
     Only O1_FALLBACK_BOOKS may be named, in the owner's order (ValueError otherwise).
     drop_midnight (P11 v3, owner 2026-11-23 "same bet-time proof rules"): a pair whose snapshot is stamped exactly
-    00:00:00 UTC is not a proven capture time and never prices (counted)."""
-    from src import oddsapi_history as OH
+    00:00:00 UTC is not a proven capture time and never prices (counted).
+    study_ht (owner 2026-12-04, STUDY ONLY): HT markets may also name HT_STUDY_EXTRA_BOOKS after the O1 books."""
     out_cols = ["fixture_id", "market", "league", "event_id", "bookmaker", "ts", "ko", "yes", "no",
                 "ts_c", "yes_c", "no_c"]
     stats = stats if stats is not None else {}
@@ -182,7 +188,7 @@ def pick_pairs(pairs: pd.DataFrame, fixture_dates: pd.Series, stats: dict | None
         return pd.DataFrame(columns=out_cols)
     p = _valid_pairs(pairs, fixture_dates, stats, bet_role, drop_midnight)
     fb = BOOK_FALLBACK_BY_MARKET if fallback is None else fallback
-    check_fallback(fb)
+    check_fallback(fb, study_ht=study_ht)
     orders = {m: tuple(BOOK_ORDER) + tuple(fb.get(m, ())) for m in p["market"].unique()}
     rank = [({b: i for i, b in enumerate(orders[m])}).get(b) for m, b in zip(p["market"], p["bookmaker"])]
     p = p.assign(rank=rank)
@@ -205,12 +211,14 @@ def pick_pairs(pairs: pd.DataFrame, fixture_dates: pd.Series, stats: dict | None
     return out
 
 
-def check_fallback(fb: dict) -> None:
-    """A fallback list names only books of the owner's O1 order, in that order (never Bet365 / Pinnacle again)."""
+def check_fallback(fb: dict, study_ht: bool = False) -> None:
+    """A fallback list names only books of the owner's O1 order, in that order (never Bet365 / Pinnacle again).
+    study_ht: an HT market may continue with HT_STUDY_EXTRA_BOOKS, in the owner's order, after the O1 books."""
     for m, books in (fb or {}).items():
         books = tuple(books)
-        if not set(books) <= set(O1_FALLBACK_BOOKS) or list(books) != sorted(books, key=O1_FALLBACK_BOOKS.index):
-            raise ValueError(f"fallback books for {m} must follow the owner's O1 order {O1_FALLBACK_BOOKS}: {books}")
+        allowed = O1_FALLBACK_BOOKS + (HT_STUDY_EXTRA_BOOKS if study_ht and m in HT_STUDY_MARKETS else ())
+        if not set(books) <= set(allowed) or list(books) != sorted(books, key=allowed.index):
+            raise ValueError(f"fallback books for {m} must follow the owner's order {allowed}: {books}")
 
 
 # ── the priced universe ──────────────────────────────────────────────────────────────────────────
@@ -283,11 +291,11 @@ def verify_join(priced: pd.DataFrame, fmap: dict, event_sport: dict) -> dict:
 # ── one track, from the store ────────────────────────────────────────────────────────────────────
 
 def price_track(universe: pd.DataFrame, store_root: Path, tiers=None, close_tiers=None,
-                fallback: dict | None = None, drop_midnight: bool = False) -> dict:
+                fallback: dict | None = None, drop_midnight: bool = False, study_ht: bool = False) -> dict:
     """The whole chain for one track's universe: adapter match + attach, pairs, pick, priced universe,
     integrity check. `tiers`: the collector tiers whose prices may be the BET price (the protocol pins them; None =
     every stored tier). `close_tiers` (protocol v4): tiers read ONLY for the closing pair (CLV), never as a bet
-    price. `fallback` / `drop_midnight`: see pick_pairs. Returns {"priced", "overlap", "stats"}."""
+    price. `fallback` / `drop_midnight` / `study_ht`: see pick_pairs. Returns {"priced", "overlap", "stats"}."""
     from src import oddsapi_history_adapter as AD
     store = AD.load_store(store_root)
     odds = store[store["tier"].isin(list(tiers))] if tiers is not None else store
@@ -296,7 +304,7 @@ def price_track(universe: pd.DataFrame, store_root: Path, tiers=None, close_tier
     bet_role = tiers is not None and len(list(tiers)) > 0 and all(OH.snapshot_role(t, OH.BT_LABEL) == "BET"
                                                                    for t in tiers)
     return price_frames(universe, odds, AD.load_context(store_root, universe), close, bet_role=bet_role,
-                        fallback=fallback, drop_midnight=drop_midnight)
+                        fallback=fallback, drop_midnight=drop_midnight, study_ht=study_ht)
 
 
 def clean_fixture_map(fmap: dict, odds: pd.DataFrame) -> tuple[dict, dict]:
@@ -328,7 +336,7 @@ def clean_fixture_map(fmap: dict, odds: pd.DataFrame) -> tuple[dict, dict]:
 
 
 def close_pairs(universe: pd.DataFrame, odds: pd.DataFrame, ctx: dict | None,
-                fallback: dict | None = None) -> pd.DataFrame:
+                fallback: dict | None = None, study_ht: bool = False) -> pd.DataFrame:
     """The LATEST provable pre-kickoff same-book pair per fixture x market from CLOSE-role tiers (CLV only)."""
     from src import oddsapi_history_adapter as AD
     odds = odds[odds["league"].isin(set(universe["league"]))]
@@ -338,7 +346,7 @@ def close_pairs(universe: pd.DataFrame, odds: pd.DataFrame, ctx: dict | None,
     long = long[long["fixture_id"].isin(set(fmap))] if len(long) else long
     pairs, _st = history_pairs(long)
     fx = universe.assign(fixture_id=universe["row_id"].astype(str)).drop_duplicates("fixture_id")
-    pk = pick_pairs(pairs, fx.set_index("fixture_id")["date"], {}, fallback=fallback)
+    pk = pick_pairs(pairs, fx.set_index("fixture_id")["date"], {}, fallback=fallback, study_ht=study_ht)
     # the LATEST of the close-role snapshots is the closing pair (pick_pairs puts it in ts_c / yes_c / no_c,
     # or, for a single snapshot, in ts / yes / no)
     last_ts = pk["ts_c"].where(pk["ts_c"].notna(), pk["ts"])
@@ -349,9 +357,11 @@ def close_pairs(universe: pd.DataFrame, odds: pd.DataFrame, ctx: dict | None,
 
 def price_frames(universe: pd.DataFrame, odds: pd.DataFrame, ctx: dict | None,
                  close_odds: pd.DataFrame | None = None, bet_role: bool = False,
-                 fallback: dict | None = None, drop_midnight: bool = False) -> dict:
+                 fallback: dict | None = None, drop_midnight: bool = False, study_ht: bool = False) -> dict:
     """price_track on frames (ctx None = the events the odds rows carry, the adapter's own fallback).
     close_odds (protocol v4): close-role prices, read ONLY to fill the closing pair of history-priced rows."""
+    if study_ht and set(universe["market"].unique()) - set(HT_STUDY_MARKETS):
+        raise ValueError("study_ht prices HT markets only (owner 2026-12-04: study-only first-half books)")
     from src import oddsapi_history_adapter as AD
     odds = odds[odds["league"].isin(set(universe["league"]))]
     fmap, unmatched = AD.match_universe(universe, odds, ctx)
@@ -364,10 +374,10 @@ def price_frames(universe: pd.DataFrame, odds: pd.DataFrame, ctx: dict | None,
     if fallback and not bet_role:
         raise ValueError("fallback books price only from BET-role tiers (the owner's O1: bet-time quotes only)")
     picked = pick_pairs(pairs, fx.set_index("fixture_id")["date"], pst, bet_role=bet_role, fallback=fallback,
-                        drop_midnight=drop_midnight)
+                        drop_midnight=drop_midnight, study_ht=study_ht)
     pst["bet_role_only"] = bool(bet_role)
     if close_odds is not None and len(picked):
-        cp = close_pairs(universe, close_odds, ctx, fallback=fallback)
+        cp = close_pairs(universe, close_odds, ctx, fallback=fallback, study_ht=study_ht)
         picked = picked.merge(cp, on=["fixture_id", "market"], how="left")
         later = picked["ts_close"].notna() & (picked["ts_close"] > picked["ts"])
         picked["ts_c"] = picked["ts_close"].where(later)

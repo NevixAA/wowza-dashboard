@@ -43,9 +43,22 @@ from src.bars_opt import study as S
 CELL_KEY = "bars_opt"
 #: production market x side -> study market-side
 MSIDE = {("ou25", "over"): "over25_over", ("ou25", "under"): "over25_under", ("btts", "yes"): "btts_yes",
-         ("over15", "yes"): "over15_over", ("over35", "yes"): "over35_over"}
-SIDES = {"ou25": ("over", "under"), "btts": ("yes",), "over15": ("yes",), "over35": ("yes",)}
+         ("over15", "yes"): "over15_over", ("over35", "yes"): "over35_over",
+         # HT SERVING SLOT (owner 2026-12-04 "build an HT serving slot"): first-half goals O/U 0.5 / 1.5, the
+         # params keys telegram_bot/notifier.HT_PARAMS_KEY reads (models/best_params_side_markets.json), one cell
+         # per side. STUDY ONLY: see STUDY_ONLY_MARKETS - served_cell never returns an HT cell.
+         ("ht_ou05", "over"): "ht_over05_over", ("ht_ou05", "under"): "ht_over05_under",
+         ("ht_ou15", "over"): "ht_over15_over", ("ht_ou15", "under"): "ht_over15_under"}
+SIDES = {"ou25": ("over", "under"), "btts": ("yes",), "over15": ("yes",), "over35": ("yes",),
+         "ht_ou05": ("over", "under"), "ht_ou15": ("over", "under")}
+#: markets with a serving slot that are STUDY ONLY (owner 2026-12-04: "study only: no stakes, no applied bars, no
+#: notifications/Telegram, no TOP-3 inclusion"). score() scores their cells (the study and the board can read
+#: them); served_cell refuses them even when a cell is valid AND applied, so nothing downstream (side_thresholds
+#: own_bars / staking, top3_league, telegram_bot/notifier.ht_bar, pipeline) can tip, stake or send one. Lifting
+#: this is an owner decision and a code change, never a config write.
+STUDY_ONLY_MARKETS = frozenset({"ht_ou05", "ht_ou15"})
 NO_LEAGUE_BAR = "NO_LEAGUE_BAR"
+R_STUDY_ONLY = "STUDY_ONLY"
 R_RANGE = "OUTSIDE_ODDS_RANGE"
 R_NO_VALUE = "NO_SOURCE_VALUE"
 R_BELOW = "BELOW_LEAGUE_BAR"
@@ -116,6 +129,9 @@ def entry_cells(lp, market: str) -> tuple[dict, dict]:
 def served_cell(lp, market: str, league: str, side: str, applied: frozenset | None = None):
     """(cell, "") when `league` x `market` x `side` has its own OWNER-APPLIED cell, else (None, reason)."""
     from src.side_thresholds import applied_entries
+    if market in STUDY_ONLY_MARKETS:
+        return None, (f"{NO_LEAGUE_BAR}: {R_STUDY_ONLY}: {market} is a study-only serving slot (owner 2026-12-04: "
+                      "no stakes, no applied bars, no notifications, no TOP-3)")
     if not isinstance(lp, dict) or not lp:
         return None, f"{NO_LEAGUE_BAR}: no {market} params entry for {league}"
     if lp.get("drop") is True:
