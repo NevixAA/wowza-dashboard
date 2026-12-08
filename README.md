@@ -8,7 +8,7 @@ a whole. Any hand edit here is overwritten by the next build: change the code in
 * Data: NOT in this repo. `dashboard_data/remote_mirror.py` downloads the manifest's data files from
   `https://raw.githubusercontent.com/NevixAA/wowza-betting/main/<path>` into the same relative paths
   at startup and then at most every 10 minutes (the `deploy/SLIM` marker switches it on).
-* Built from v9 commit: `4e27b03630734015c492376245a95f8bab4b56f2` at 2026-12-07T04:22:22Z. Build id `2a8e0530e20417c6`, dashboard schema 1.
+* Built from v9 commit: `a200b8dd293ff0e7b9f53ac1048beddb1ad3a3b7` at 2026-12-08T22:17:07Z. Build id `061f6be7456e2c14`, dashboard schema 1.
 * Code/data skew: `deploy/BUILD_INFO.json` records this build; the app compares it with v9's manifest
   at the mirrored data SHA and warns (STALE_BUILD / INCOMPATIBLE / UNKNOWN) when they disagree.
 

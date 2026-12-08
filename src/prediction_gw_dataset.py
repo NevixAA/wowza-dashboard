@@ -494,6 +494,36 @@ def reconcile_with_ledger(rows: pd.DataFrame, recomputed: pd.DataFrame, correcti
     return issues
 
 
+def _question_lines(L: pd.DataFrame, with_identity: bool) -> list[str]:
+    out = (L["fixture_ref"].astype(str) + "|" + L["player_id"].fillna("").astype(str) + "|"
+           + L["outcome"].astype(str) + "|" + _fmt(L["hit"], ".0f") + "|" + _fmt(L["log_loss"], ".9f") + "|"
+           + _fmt(L["brier"], ".9f"))
+    if with_identity:
+        out = L["canonical_fixture_ref"].astype(str) + "|" + out
+    return sorted(out.tolist())
+
+
+def identity_only(row_ids, stored_links: pd.DataFrame, fresh_links: pd.DataFrame) -> dict:
+    """{row_id: [stored canonical refs not read by the fresh derivation]} for the closed rows whose questions are
+    IDENTICAL in the stored and the fresh links (same refs, players, outcomes, hits, log loss, Brier) and differ ONLY
+    in canonical_fixture_ref, where every differing stored identity is a ref the fresh derivation never read (it came
+    from another repo's ledger, e.g. Pro, that this tree cannot read). Data truth 16 (2026-12-08): such a row's
+    numbers are exact; only its identity group was wider at build time. Any other difference is not returned."""
+    out = {}
+    read = set(fresh_links["fixture_ref"].astype(str)) | set(fresh_links["canonical_fixture_ref"].astype(str))
+    for rid in row_ids:
+        a = stored_links[stored_links["row_id"] == rid]
+        b = fresh_links[fresh_links["row_id"] == rid]
+        if a.empty or _question_lines(a, False) != _question_lines(b, False):
+            continue
+        m = a.merge(b, on=["fixture_ref", "player_id"], how="outer", suffixes=("_s", "_f"))
+        diff = m[m["canonical_fixture_ref_s"].astype(str) != m["canonical_fixture_ref_f"].astype(str)]
+        foreign = sorted(set(diff["canonical_fixture_ref_s"].astype(str)))
+        if foreign and not (set(foreign) & read):
+            out[rid] = foreign
+    return out
+
+
 def version_names(rows: pd.DataFrame) -> pd.DataFrame:
     """model_id x market x model_version -> release name, install date, serving windows (src.model_releases;
     config/model_release_registry.json). 'unknown release' where no install record exists - never a guess."""

@@ -1403,8 +1403,11 @@ GW_RULE = ("Data truth 14: prediction GW dataset - (src/prediction_gw_dataset) e
            "sums, source digest), row_id = digest of its key, no rate on a row without a settled question (no "
            "default), no price column, no v11 row, a CLOSED row has no pending question")
 GW_LEDGER_RULE = ("Data truth 16: prediction GW dataset vs ledger - every CLOSED v9 row equals a fresh derivation "
-                  "from the committed v9 ledgers, or a correction sits beside it in "
-                  "output/corrections/prediction_gw_dataset_corrections.csv")
+                  "from the committed v9 ledgers AND the Pro ledger read the same way as the builder "
+                  "(src/pro_source.ledger_root), or a correction sits beside it in "
+                  "output/corrections/prediction_gw_dataset_corrections.csv. Where the Pro ledger cannot be read, a "
+                  "row whose questions are identical and whose only difference is a canonical identity taken from a "
+                  "Pro ledger ref is AMBER (identity not re-checkable here), never GREEN")
 IDENTITY_RULE = ("Data truth 15: one fixture, one identity - across models (src/fixture_identity): the committed "
                  "Predictions index carries the canonical identity the resolver gives today (accents, club-name "
                  "variants and kickoff drift between sources unified; API-Football kickoff authoritative). RED when "
@@ -1443,15 +1446,32 @@ def prediction_gw_vs_ledger() -> dict:
     rows = G.read_dataset()
     if not ((rows["status"] == "CLOSED") & (rows["repo"] == "v9")).any():
         return _c(lab, GREEN, "no closed v9 row yet", GW_LEDGER_RULE)
+    # the SAME inputs as the builder (scripts/build_prediction_gw_dataset.py): fixture identity is resolved across
+    # every repo read, so a v9-only derivation can change the canonical identity of a match that a Pro row named.
+    from src import pro_source as PS
+    pro, pro_why, _ = PS.ledger_root(None)
     try:
-        q, start, _, _ = G.build_from_roots(ROOT, None)
+        q, start, _, _ = G.build_from_roots(ROOT, pro)
     except SystemExit as e:                                            # no ledger rows: never kill the caller
         return _c(lab, GREY, "no ledger rows", GW_LEDGER_RULE, str(e)[:200])
-    new, _, _ = G.derive(q, start, pd.Timestamp.now(tz="UTC"))
+    new, new_links, _ = G.derive(q, start, pd.Timestamp.now(tz="UTC"))
     issues = G.reconcile_with_ledger(rows, new, G.read_corrections(), repos=("v9",))
     n = int(((rows["status"] == "CLOSED") & (rows["repo"] == "v9")).sum())
-    return _c(lab, RED if issues else GREEN, f"{len(issues)} unexplained difference(s) in {n} closed v9 row(s)",
-              GW_LEDGER_RULE, "; ".join(issues)[:600])
+    explained = {}
+    if issues and pro is None:
+        explained = G.identity_only([i.split()[2] for i in issues], G.read_links(), new_links)
+        issues = [i for i in issues if i.split()[2] not in explained]
+    value = f"{len(issues)} unexplained difference(s) in {n} closed v9 row(s)"
+    if explained:
+        refs = sorted({r for v in explained.values() for r in v})
+        value += (f"; {len(explained)} row(s) differ only in a canonical identity from a Pro ledger ref not readable "
+                  f"here ({pro_why or 'Pro unavailable'}): numbers identical")
+        detail = "identity-only: " + ", ".join(sorted(explained)) + " <- " + ", ".join(refs)
+    else:
+        detail = ""
+    status = RED if issues else (AMBER if explained else GREEN)
+    return _c(lab, status, value, GW_LEDGER_RULE, ("; ".join(issues) + ("; " if issues and detail else "")
+                                                  + detail)[:600])
 
 
 def one_fixture_identity(index_path: Path | None = None) -> dict:
