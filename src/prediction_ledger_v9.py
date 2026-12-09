@@ -547,6 +547,62 @@ def af_refs(root: Path) -> dict:
     return out
 
 
+#: Identity corrections BESIDE the raw ledger rows (owner rule: corrections beside originals, #193). A
+#: KEEP_*_CORRECTED row names the fixture_ref's real API-Football fixture in `canonical_match` (af:<id>).
+IDENTITY_CORRECTIONS = ROOT / "output" / "corrections" / "prediction_ledger_identity_corrections.csv"
+KEEP_CORRECTED = ("KEEP_FIXTURE_CORRECTED", "KEEP_KICKOFF_CORRECTED")
+
+
+def identity_corrections(path: Path | None = None) -> dict:
+    """{fixture_ref: API-Football fixture id} from the KEEP_*_CORRECTED rows that name one canonical match af:<id>.
+    The settler then judges EVERY row of that fixture_ref on that fixture (same as the TOP-3 settler, #173): the
+    48 h rule against its actual kickoff, graded only on its API-Football 90-minute score. A fixture_ref whose rows
+    name two different fixtures is left out (no fixture is guessed)."""
+    p = Path(path or IDENTITY_CORRECTIONS)
+    if not p.exists():
+        return {}
+    c = pd.read_csv(p, dtype=str, keep_default_na=False)
+    if not {"fixture_ref", "canonical_match", "action"} <= set(c.columns):
+        return {}
+    c = c[c["action"].isin(KEEP_CORRECTED)]
+    ids: dict = {}
+    for ref, can in zip(c["fixture_ref"].str.strip(), c["canonical_match"].str.strip()):
+        if ref and can.lower().startswith("af:") and can[3:].strip().isdigit():
+            ids.setdefault(ref, set()).add(can[3:].strip())
+    out = {}
+    for ref, s in ids.items():
+        if len(s) == 1:
+            out[ref] = next(iter(s))
+        else:
+            print(f"[prediction_ledger] identity correction for {ref} names {len(s)} fixtures - not applied")
+    return out
+
+
+def corrected_result(team, fid: str, slug: str, home: str, away: str, need_ht: bool = False) -> dict | None:
+    """The corrected fixture's API-Football 90-minute score (TeamResults ID banks only, never a name / date match on
+    another provider), in the ROW's home / away order, only when both clubs are proven against the fixture in
+    either order (src/fixture_identity club test). None: stays pending / NO_RESULT."""
+    from src.fixture_identity import _Clubs
+    for src in TeamResults.ID_SOURCES:
+        m = getattr(team, "by_fid", {}).get((src, int(fid)))
+        if m is None or m.get("slug") != slug:
+            continue
+        if need_ht and (pd.isna(m.get("hth")) or pd.isna(m.get("hta"))):
+            continue
+        ah, aa = str(m["home_team"]), str(m["away_team"])
+        clubs = _Clubs([home, away, ah, aa])
+        if clubs.same(home, ah) and clubs.same(away, aa) and not clubs.same(home, aa):
+            return dict(m)
+        if clubs.same(home, aa) and clubs.same(away, ah) and not clubs.same(home, ah):
+            s = dict(m)
+            s["home_goals"], s["away_goals"] = m["away_goals"], m["home_goals"]
+            s["hth"], s["hta"] = m.get("hta"), m.get("hth")
+            return s
+        print(f"[prediction_ledger] corrected fixture af:{fid}: clubs not proven ({home} v {away} / {ah} v {aa})")
+        return None
+    return None
+
+
 def latest_kickoffs(root: Path) -> dict:
     """{fixture_ref: kickoff of its most recent snapshot} over every v9 partition (reschedules)."""
     best: dict = {}
@@ -563,15 +619,21 @@ def latest_kickoffs(root: Path) -> dict:
 
 def outcome_fn(markets: dict | None = None, *, now: datetime | None = None,
                team: TeamResults | None = None, props: PropsResults | None = None,
-               latest_ko: dict | None = None, actual=None, af_of: dict | None = None):
+               latest_ko: dict | None = None, actual=None, af_of: dict | None = None,
+               corrected: dict | None = None):
     """actual: src.reschedule_void.ActualKickoffs; af_of: af_refs(). With both, the owner's 48-hour rule is
     decided on the API-Football fixture's ACTUAL kickoff against the snapshot's kickoff (2026-11-29: the
     Nantes v Grenoble props of 2026-11-20, played 2026-11-23, settled because no later props snapshot
-    existed). Without an actual kickoff the old check (the writer's own latest snapshot) still applies."""
+    existed). Without an actual kickoff the old check (the writer's own latest snapshot) still applies.
+    corrected: identity_corrections() {fixture_ref: af id}. It wins over af_of (2026-12-09: af_refs resolved the
+    Liga MX leg-1 ref oa:50376514... from its STALE first-sight OddsAPI label to leg 2 af:1653456, so all 24 rows
+    were voided against leg 2's kickoff). A corrected row is judged on that fixture only: the 48 h rule against its
+    actual kickoff (never the writer's own snapshots), graded only on its API-Football 90-minute score."""
     from src import reschedule_void as RV
     idx = PL.entry_index(markets)
     latest_ko = latest_ko or {}
     af_of = af_of or {}
+    corrected = corrected or {}
     now_ts = pd.Timestamp(now or _now())
     stamp = PL.iso(now_ts)
 
@@ -587,13 +649,33 @@ def outcome_fn(markets: dict | None = None, *, now: datetime | None = None,
         if e is None:
             return {"outcome_status": "UNREGISTERED"}
         ref = str(r.get("fixture_ref", ""))
-        afid = PL._s(r.get("fixture_id")) if ref.startswith("af:") else af_of.get(ref)
+        fix = corrected.get(ref)
+        afid = fix or (PL._s(r.get("fixture_id")) if ref.startswith("af:") else af_of.get(ref))
         known = actual.get(afid) if (actual is not None and afid) else None
         if known is not None:
             why = RV.void_reason(r.get("kickoff_utc"), known, now_ts)
             if why:
                 return {"outcome_status": "VOID_RESCHEDULED", "outcome_value": why,
                         "result_source": known.source}
+        if fix:
+            st = e.get("settle", {})
+            ko = known.ts if known is not None else ko
+            if ko is None or ko > now_ts:
+                return {"outcome_status": "PENDING"}
+            if st.get("rule") == "player_target" or team is None:
+                return pending_or_missing(ko, f"no API-Football 90-minute score for corrected fixture af:{fix}")
+            ht = st.get("period", "ft") == "ht"
+            m = corrected_result(team, fix, r["league_slug"], r["home_team"], r["away_team"], need_ht=ht)
+            if m is None:
+                return pending_or_missing(ko, f"no API-Football {'HT' if ht else '90-minute'} score for "
+                                              f"corrected fixture af:{fix}")
+            y, val = PL.match_outcome(st, r["selection"], r.get("line"), m.get("home_goals"), m.get("away_goals"),
+                                      m.get("hth"), m.get("hta"))
+            if y is None:
+                return {"outcome_status": "NO_RESULT", "outcome_value": val, "result_source": m.get("src")}
+            return {"outcome_status": "SETTLED", "y": y, "home_goals": int(m["home_goals"]),
+                    "away_goals": int(m["away_goals"]), "outcome_value": val,
+                    "result_source": f"{m.get('src')} (identity correction af:{fix})", "settled_at": stamp}
         if ko is not None and ko_snap is not None and                 abs((ko - ko_snap).total_seconds()) / 3600 > RESCHEDULE_VOID_H:
             return {"outcome_status": "VOID_RESCHEDULED",
                     "outcome_value": f"kickoff moved {PL.iso(ko_snap)} -> {PL.iso(ko)}"}
@@ -667,7 +749,8 @@ def settle(*, root: Path | None = None, settled_root: Path | None = None, now: d
     from src import reschedule_void as RV
     fn = outcome_fn(now=now, team=TeamResults(), props=PropsResults(fids) if fids else None,
                     latest_ko=latest_kickoffs(root), actual=RV.ActualKickoffs() if live else None,
-                    af_of=af_refs(root) if live else None)
+                    af_of=af_refs(root) if live else None,
+                    corrected=identity_corrections() if live else None)
     return PL.write_settled(fn, repo=REPO, root=root, settled_root=settled_root, models=models)
 
 
