@@ -149,8 +149,10 @@ def _extra_time(d: pd.DataFrame, ledger: str, out_dir: Path) -> tuple[pd.DataFra
     out["result_stored"], out["pnl_stored"] = out.get("result"), out.get("pnl")
     dk = k(out, mcol)
     hit = dk.isin(res.keys())
-    out.loc[hit, "result"] = dk[hit].map(res)
-    out.loc[hit, "pnl"] = dk[hit].map(pnl)
+    if not hit.any():                         # pandas 3: an empty str-dtype map cannot be set into a float column
+        return out, info
+    out.loc[hit, "result"] = dk[hit].map(res).astype(object)
+    out.loc[hit, "pnl"] = pd.to_numeric(dk[hit].map(pnl), errors="coerce").astype(float)
     info["rows_changed"] = int((hit & (out["result"].astype(str) != out["result_stored"].astype(str))).sum())
     return out, info
 
