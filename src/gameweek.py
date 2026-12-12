@@ -8,9 +8,12 @@ RESEARCH / DISPLAY ONLY. Nothing in production reads this; it groups settled evi
 RULE GW-1 (deterministic, pure: same inputs -> same id, no clock, no file reads)
   1. OFFICIAL ROUND, when the caller supplies one: '<league>|<season>|R:<round>'. The round string is
      normalised (whitespace collapsed, case kept) so 'Regular Season - 12' and 'Regular Season -  12'
-     agree. Checked 2026-10-25: NO committed v9 or Pro artifact carries an API-Football round today
-     (af_history.parquet, predictions.csv, Pro fixtures/team_match_stats were all inspected), so this
-     branch is dormant until a round column is collected. It is an explicit argument, never inferred.
+     agree. It is an explicit argument, never inferred. Checked 2026-10-25: no committed artifact carried
+     a round then. Since then the daily collector's output/collect/upcoming_fixtures.parquet (API-Football
+     /fixtures, league.round) and output/strength/competition_fixtures.parquet carry it per AF fixture id.
+     OWNER 2026-12-11 ("per round, prepare the fix"): production TOP-3 (src/top3_league) and props TOP-3
+     (src/props_top3) pass the round (src/top3_round) from the switch in config/top3_round_rule.json on; the
+     research panel and the weekly pages stay on the ISO branch below.
   2. Otherwise '<league>|<ISO-year>-W<ISO-week>' of the TIP DAY (src/tip_day.tip_day_of), not of the
      UTC kickoff date. The tip day rolls over at 10:00 Israel time, so a Sunday-night match in the
      Americas that kicks off at 01:00-03:00 UTC Monday stays in its weekend's week.
@@ -55,6 +58,20 @@ def league_week_id(league: str, kickoff_utc=None, match_date: str | None = None,
         return ""
     iso = d.isocalendar()
     return f"{lg}|{int(iso[0])}-W{int(iso[1]):02d}"
+
+
+def is_round_id(week_id) -> bool:
+    """True for an official-round id '<league>|<season>|R:<round>'."""
+    return "|R:" in str(week_id or "")
+
+
+def week_label(week_id) -> str:
+    """Human label of a week id: the round name ('Regular Season - 22') for a round id, the ISO week
+    ('2026-W50') otherwise, '' for an empty id."""
+    s = str(week_id or "")
+    if is_round_id(s):
+        return s.split("|R:", 1)[1]
+    return s.split("|")[-1] if s else ""
 
 
 def add_league_week_id(df: pd.DataFrame, kickoff_col: str = "kickoff_utc", date_col: str = "match_date",

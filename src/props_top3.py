@@ -62,7 +62,7 @@ from pathlib import Path
 import pandas as pd
 
 import config
-from src.gameweek import league_week_id
+from src.gameweek import league_week_id, week_label
 from src.research import league_weekly as LW
 from src.research.first_sight import FirstSightStore
 
@@ -386,13 +386,16 @@ def select_week(g: pd.DataFrame, freeze: pd.Timestamp, issue: pd.Timestamp, gate
 
 def freeze_due(cands: pd.DataFrame, weeks_done: set, now: pd.Timestamp, lead_min: float,
                start_ts: pd.Timestamp | None, gate=None, team_board: pd.DataFrame | None = None,
-               label: str = STAKE_LABEL_DEFAULT, truth=None, prior: set | None = None
+               label: str = STAKE_LABEL_DEFAULT, truth=None, prior: set | None = None,
+               round_from: pd.Timestamp | None = None, last_iso: dict | None = None
                ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """(new pick rows, new week rows) for every league-week whose FREEZE has passed, not decided yet, and whose
     FREEZE is at/after the props TOP-3 start. A week with 0 picks is still recorded once, with its reasons.
     `truth` (src/tip_truth, owner 2026-11-24; run() always passes it): a candidate failing the real fixture / real
     price / real market checks, or repeating a (canonical match, player, market) already picked (`prior`), is never a
-    member (counted under its truth reason)."""
+    member (counted under its truth reason).
+    `round_from` / `last_iso`: the per-ROUND rule (src/top3_round, owner 2026-12-11 "per round"), as in the team
+    TOP-3 (props TOP-3 is defined like TOP-3). None -> the ISO weeks exactly as before."""
     empty = (pd.DataFrame(columns=PICK_COLS), pd.DataFrame(columns=WEEK_COLS))
     if cands is None or cands.empty or start_ts is None:
         return empty
@@ -409,13 +412,13 @@ def freeze_due(cands: pd.DataFrame, weeks_done: set, now: pd.Timestamp, lead_min
         cands["board_home_team"] = ""
         cands["board_away_team"] = ""
     stamp = LW._stamp(now)
-    ko_all = pd.to_datetime(cands["kickoff_utc"], utc=True, errors="coerce")
+    from src import top3_round as TR
+    units, skipped = TR.plan_units(cands, lead_min, round_from, last_iso)
+    if skipped:
+        log.info(f"[props_top3] per-round rule: candidates outside any round {skipped}")
     picks_out, weeks_out = [], []
-    for week, g in cands.groupby("league_week_id", sort=True):
-        if not week or week in weeks_done:
-            continue
-        lock = ko_all.loc[g.index].min()
-        if pd.isna(lock):
+    for week, g, lock in units:
+        if week in weeks_done:
             continue
         freeze = lock - pd.Timedelta(minutes=float(lead_min))
         if now < freeze or freeze < start_ts:
@@ -510,8 +513,14 @@ def run(now=None, out_dir: Path | None = None, root: Path | None = None, env: di
             from src import tip_truth as TT
             truth = TT.default(out_dir=od, root=root, bars_ok=truth_bars_ok)
             prior = TT.prior_keys(truth, picks_store(od).read(), "props", key_cols=TRUTH_KEY)
-            picks, weeks = freeze_due(cs.read(), done, now, lead, st, gate, _team_board(od), stake_label(root),
-                                      truth, prior)
+            # owner 2026-12-11 "per round" (src/top3_round): props TOP-3 follows the team TOP-3's round rule
+            from src import top3_round as TR
+            rfrom = TR.rule_from(root)
+            cands, no_round = TR.with_rounds(cs.read(), truth, rfrom, root, "props")
+            if rfrom is not None:
+                res["round_rule"] = {"from_utc": LW._stamp(rfrom), "no_round": no_round}
+            picks, weeks = freeze_due(cands, done, now, lead, st, gate, _team_board(od), stake_label(root),
+                                      truth, prior, rfrom, TR.last_iso_decisions(w))
             res["picks_appended"] = picks_store(od).append(picks)
             res["weeks_decided"] = ws.append(weeks)
             res["status"] = "OK"
@@ -611,7 +620,9 @@ def report(picks: pd.DataFrame, weeks: pd.DataFrame, now: pd.Timestamp, lead: fl
     weeks = weeks if weeks is not None and len(weeks) else pd.DataFrame(columns=WEEK_COLS)
     leagues = {}
     for lg in sorted(set(weeks["league"]) | set(picks["league"])):
-        w = weeks[weeks["league"] == lg].sort_values("league_week_id")
+        # latest = the last LOCK (a round id does not sort by time; ties: the id, as before)
+        w = weeks[weeks["league"] == lg].assign(_lk=lambda x: LW._ts(x["week_lock_ts"])).sort_values(
+            ["_lk", "league_week_id"], kind="mergesort").drop(columns="_lk")
         p = picks[picks["league"] == lg]
         latest = w["league_week_id"].iloc[-1] if len(w) else None
         cur = p[p["league_week_id"] == latest].sort_values("props_rank", key=lambda s: s.astype(int))
@@ -654,7 +665,7 @@ def message(picks: pd.DataFrame, label: str = STAKE_LABEL_DEFAULT) -> str:
     from html import escape
     r0 = picks.iloc[0]
     lines = [f"👤 <b>PROPS TOP-3 {escape(str(r0['league']))}</b> · "
-             f"{escape(str(r0['league_week_id']).split('|')[-1])}"]
+             f"{escape(week_label(r0['league_week_id']))}"]
     for r in picks.sort_values("props_rank", key=lambda s: s.astype(int)).to_dict("records"):
         ko = pd.to_datetime(r.get("kickoff_utc"), utc=True, errors="coerce")
         when = ko.strftime("%a %H:%M UTC") if pd.notna(ko) else str(r.get("match_date"))[:10]

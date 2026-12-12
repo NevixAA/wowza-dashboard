@@ -227,7 +227,8 @@ else:
         ui.empty_state("NO_DATA", f"No TOP-3 tip for {pick} in {_v.get('latest_league_week_id') or 'the latest week'}"
                        + (f" - {_why}" if _why else "") + ".")
     else:
-        st.caption(f"Gameweek {str(_v.get('latest_league_week_id', '')).split('|')[-1]}")
+        _wk = str(_v.get('latest_league_week_id', ''))
+        st.caption(f"Round {_wk.split('|R:', 1)[1]}" if "|R:" in _wk else f"Gameweek {_wk.split('|')[-1]}")
         ui.compact_table(_tf, {"Odds": ui.num_col("Odds", fmt="%.2f"), "Edge %": ui.num_col("Edge %", fmt="%.1f")})
     if T3.league_rule_line(_v):
         st.caption(T3.league_rule_line(_v))

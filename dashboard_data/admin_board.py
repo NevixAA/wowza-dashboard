@@ -222,6 +222,8 @@ PRICE_COLUMNS = ("odds", "opposite_side_odds", "p_market_fair")   # never taken 
 
 def week_of(league_week_id) -> str:
     s = str(league_week_id or "")
+    if "|R:" in s:                       # an official round (owner 2026-12-11 "per round"): its round name
+        return s.split("|R:", 1)[1]
     return s.split("|", 1)[1] if "|" in s else ""
 
 

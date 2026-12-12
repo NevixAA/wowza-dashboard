@@ -94,6 +94,14 @@ def clean_picks(ledger: pd.DataFrame | None, start) -> pd.DataFrame:
         return pd.DataFrame(columns=list(ledger.columns if ledger is not None else []) + ["week"])
     d = ledger[_ts(ledger["issued_at"]) >= pd.Timestamp(start)].copy()
     d["week"] = d["league_week_id"].map(week_of)
+    # a pick of an official ROUND (owner 2026-12-11 "per round": '<league>|<season>|R:<round>') is counted in the
+    # GW-1 week of its own kickoff (src/gameweek, tip day) - this page stays weekly; no kickoff -> no week
+    rnd = d["league_week_id"].astype(str).str.contains("|R:", regex=False)
+    if rnd.any():
+        from src.gameweek import league_week_id
+        ko = d.loc[rnd, "kickoff_utc"] if "kickoff_utc" in d.columns else pd.Series(None, index=d.index[rnd])
+        d.loc[rnd, "week"] = [week_of(league_week_id(str(lg), k)) if str(k or "").strip() else ""
+                              for lg, k in zip(d.loc[rnd, "league"], ko)]
     return d[d["week"] != ""]
 
 

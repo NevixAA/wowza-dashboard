@@ -69,6 +69,10 @@ floor) into output/top3_league_candidates_priced.csv; at FREEZE a candidate belo
 was first seen strictly before FREEZE (first_priced()). The 3-book floor and every other rule are unchanged.
 
 GAMEWEEK, LOCK, FREEZE (GW-1 + WL-1, with one production change).
+  * PER ROUND (owner 2026-12-11 "per round, prepare the fix"; src/top3_round.py, switch config/top3_round_rule.json):
+    from the switch on, the group is the OFFICIAL LEAGUE ROUND (API-Football round, midweek rounds included):
+    GW-1's '<league>|<season>|R:<round>', LOCK = the round's earliest candidate kickoff. Everything below applies to
+    a round exactly as to a week. Weeks frozen before the switch are never rewritten.
   * League-week = src/gameweek.league_week_id (GW-1, tip day). LOCK = the earliest kickoff among the
     league-week's candidates (WL-1).
   * The research panel freezes AT the lock. A tip must go out BEFORE its own kickoff, and the week's
@@ -844,7 +848,8 @@ def freeze_due(cands: pd.DataFrame, weeks_done: set, ctx: dict, now: pd.Timestam
                real_checker=None, stats: pd.DataFrame | None = None,
                start: pd.Timestamp | None = None, tiers: dict | None = None,
                gate=None, truth=None, prior: set | None = None,
-               priced: pd.DataFrame | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
+               priced: pd.DataFrame | None = None, round_from: pd.Timestamp | None = None,
+               last_iso: dict | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     """(new pick rows, new week rows) for every league-week whose FREEZE has passed and that is not
     decided yet. A week with 0 picks is still recorded (decided once, with its reasons). Pure apart
     from the injected policy / checker.
@@ -857,18 +862,23 @@ def freeze_due(cands: pd.DataFrame, weeks_done: set, ctx: dict, now: pd.Timestam
     real approved market, and one canonical match feeds at most one pick per market x side (also against `prior`,
     the keys already in the ledger); a blocked candidate is never a member (counted under its truth reason).
     `priced` = the FIRST PRICED SIGHT candidates (priced_candidate_store; owner 2026-12-02): a candidate whose first
-    sight misses the 3-book floor takes its first sighting that meets it before FREEZE (first_priced())."""
+    sight misses the 3-book floor takes its first sighting that meets it before FREEZE (first_priced()).
+    `round_from` (src/top3_round.rule_from, owner 2026-12-11 "per round"): with it, groups freezing at/after it are
+    the OFFICIAL ROUNDS of the candidates' column round_week_id (src/top3_round.plan_units), decided by the same code;
+    `last_iso` = {league: latest ISO-week frozen_at}. None -> the ISO weeks exactly as before."""
     if cands is None or cands.empty:
         return pd.DataFrame(columns=PICK_COLS), pd.DataFrame(columns=WEEK_COLS)
     cands = LW._plain(cands)
     policy = policy or {}
     real_checker = real_checker or (lambda *a, **k: False)
-    locks = LW.week_locks(cands)
+    from src import top3_round as TR
+    units, skipped = TR.plan_units(cands, lead_min, round_from, last_iso)
+    if skipped:
+        log.info(f"[top3_league] per-round rule: candidates outside any round {skipped}")
     stamp = LW._stamp(now)
     picks_out, weeks_out = [], []
-    for week, g in cands.groupby("league_week_id", sort=True):
-        lock = locks.get(week)
-        if not week or lock is None or week in weeks_done:
+    for week, g, lock in units:
+        if week in weeks_done:
             continue
         freeze = lock - pd.Timedelta(minutes=float(lead_min))
         if now < freeze or (start is not None and freeze < start):
@@ -1119,9 +1129,15 @@ def run(now=None, out_dir: Path | None = None, root: Path | None = None, env: di
                 ctx = bars_context(root)
                 truth = TT.default(out_dir=od, root=root, bars_ok=truth_bars_ok(ctx))
                 prior = TT.prior_keys(truth, picks_store(od).read(), "team")
-                picks, weeks = freeze_due(cs.read(), done, ctx, now, lead, committed, _policy(),
+                # owner 2026-12-11 "per round" (src/top3_round): the official round, from config/top3_round_rule.json on
+                from src import top3_round as TR
+                rfrom = TR.rule_from(root)
+                cands, no_round = TR.with_rounds(cs.read(), truth, rfrom, root, "team")
+                if rfrom is not None:
+                    res["round_rule"] = {"from_utc": LW._stamp(rfrom), "no_round": no_round}
+                picks, weeks = freeze_due(cands, done, ctx, now, lead, committed, _policy(),
                                           real_track_checker(), stats, start, tiers, gate, truth, prior,
-                                          pcs.read())
+                                          pcs.read(), rfrom, TR.last_iso_decisions(ws.read()))
                 migrate_ledger(od)               # owner 2026-11-22: stake columns before the first new append
                 res["picks_appended"] = picks_store(od).append(picks)
                 res["weeks_decided"] = ws.append(weeks)
@@ -1305,7 +1321,9 @@ def report(picks: pd.DataFrame, weeks: pd.DataFrame, now: pd.Timestamp, lead: fl
     weeks = weeks if weeks is not None and len(weeks) else pd.DataFrame(columns=WEEK_COLS)
     leagues = {}
     for lg in sorted(set(weeks["league"]) | set(picks["league"])):
-        w = weeks[weeks["league"] == lg].sort_values("league_week_id")
+        # latest = the last LOCK (a round id does not sort by time; ties: the id, as before)
+        w = weeks[weeks["league"] == lg].assign(_lk=lambda x: LW._ts(x["week_lock_ts"])).sort_values(
+            ["_lk", "league_week_id"], kind="mergesort").drop(columns="_lk")
         p_all = picks[picks["league"] == lg]
         own = p_all[p_all["selection_mode"].astype(str) == OWN_LIST_MODE]
         p = p_all[p_all["selection_mode"].astype(str) != OWN_LIST_MODE]       # the TOP-3 track itself
@@ -1435,7 +1453,8 @@ def message(picks: pd.DataFrame, real_checker=None, policy: dict | None = None) 
         real_checker = real_track_checker()
     flat = top3_stake(policy if policy is not None else _policy())
     r0 = picks.iloc[0]
-    lines = [f"🏆 <b>TOP-3 {escape(str(r0['league']))}</b> · {escape(str(r0['league_week_id']).split('|')[-1])}"]
+    from src.gameweek import week_label
+    lines = [f"🏆 <b>TOP-3 {escape(str(r0['league']))}</b> · {escape(week_label(r0['league_week_id']))}"]
     lab = {"OU25": "O/U 2.5", "BTTS": "BTTS", "OVER15": "Over 1.5", "OVER35": "Over 3.5"}
     mode = picks["selection_mode"].astype(str) if "selection_mode" in picks.columns else pd.Series(SELECTION_MODE,
                                                                                                    index=picks.index)
@@ -1580,7 +1599,8 @@ def _foot(picks: pd.DataFrame, flat: float | None) -> str:
         if g["slot"].astype(str).isin(TIER_NAMES).any():
             empty = [TIER_SHORT[t] for t in TIER_NAMES if t not in set(g["slot"].astype(str))]
             if empty:
-                lg, wk = str(week).split("|")[0], str(week).split("|")[-1]
+                from src.gameweek import week_label
+                lg, wk = str(week).split("|")[0], week_label(week)
                 out.append(f"{lg} {wk}: {', '.join(empty)} empty - no other priced, coherent pick above the fair price.")
     return " ".join(out)
 

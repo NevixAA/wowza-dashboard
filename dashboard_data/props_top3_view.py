@@ -61,16 +61,26 @@ def load_weeks(out_dir=None) -> pd.DataFrame:
     return pd.read_csv(p, dtype=str, keep_default_na=False)
 
 
+def week_label(week_id) -> str:
+    """'Regular Season - 22' of a round id '<league>|<season>|R:<round>', '2026-W50' of an ISO week id."""
+    s = str(week_id or "")
+    return s.split("|R:", 1)[1] if "|R:" in s else s.split("|")[-1]
+
+
 def latest_by_league(picks: pd.DataFrame) -> pd.DataFrame:
     """Each league's latest decided week: one row per pick, in role order (display columns)."""
     if picks is None or picks.empty:
         return pd.DataFrame()
-    last = picks.groupby("league")["league_week_id"].transform("max")
-    d = picks[picks["league_week_id"] == last].copy()
+    # latest = the last week LOCK (an official-round id '<league>|<season>|R:<round>' does not sort by time)
+    lk = pd.to_datetime(picks["week_lock_ts"], utc=True, errors="coerce") if "week_lock_ts" in picks.columns \
+        else pd.Series(pd.NaT, index=picks.index)
+    order = picks.assign(_lk=lk).sort_values(["_lk", "league_week_id"], kind="mergesort")
+    last = order.groupby("league")["league_week_id"].last()
+    d = picks[picks["league_week_id"] == picks["league"].map(last)].copy()
     d["_o"] = d["role"].map({r: i for i, r in enumerate(ROLE_ORDER)})
     d = d.sort_values(["league", "_o"])
     return pd.DataFrame({
-        "League": d["league"], "Week": d["league_week_id"].str.split("|").str[-1], "Role": d["Role"],
+        "League": d["league"], "Week": d["league_week_id"].map(week_label), "Role": d["Role"],
         "Player": d["player_name"], "Team": d["team"], "Match": d["match"], "Kickoff (UTC)": d["kickoff"],
         "Market": d["Market"], "Odds": d["odds"], "Model": d["model_prob"], "Value": d["value"],
         "Value basis": d["value_basis"], "Stake": d["stake_label"].replace("", STAKE_LABEL),
