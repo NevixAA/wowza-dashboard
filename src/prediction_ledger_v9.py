@@ -235,15 +235,57 @@ def read_board(path: Path | None = None) -> pd.DataFrame:
                        keep_default_na=True)
 
 
+def attach_af_ids(rows: list, af) -> dict:
+    """Fill `fixture_id` (the API-Football fixture id) on board rows that carry none, wherever v9 already knows it
+    (owner 2026-12-11: Standard rows of a rescheduled match never linked to their fixture in the product, e.g. La Liga 2
+    Almeria v Albacete af:1570058). The id comes from src.tip_truth.AFIndex.resolve - the identity rule the price
+    attach and the tip-truth gate already use: league, both clubs, kickoff date +-1 day, exactly one real AF fixture,
+    two-leg guard - over v9's own stored API-Football fixture lists. NO API call. `fixture_ref` (the ledger key) is
+    never changed. A fixture with no single real AF match keeps fixture_id '' (missing stays missing) and is counted
+    by the resolver's reason. Returns statistics only."""
+    memo: dict = {}
+    filled = 0
+    for row in rows:
+        if PL._s(row.get("fixture_id")):
+            continue
+        k = (PL._s(row["league"]), PL._s(row["kickoff_utc"]), PL._s(row["home_team"]), PL._s(row["away_team"]))
+        if k not in memo:
+            r = af.resolve(*k)
+            ok = not r["reason"] and r["af_fixture_id"] is not None
+            memo[k] = (str(int(r["af_fixture_id"])) if ok else "", r["reason"] or ("" if ok else "NO_AF_FIXTURE"))
+        fid, _why = memo[k]
+        if fid:
+            row["fixture_id"] = fid
+            filled += 1
+    why = Counter(w for f, w in memo.values() if not f)
+    return {"rows_filled": filled, "fixtures_resolved": sum(1 for f, _w in memo.values() if f),
+            "fixtures_unresolved": dict(sorted(why.items()))}
+
+
+def _attach_af_ids_safe(rows: list, af) -> dict:
+    """attach_af_ids that never blocks the predict run: an unreadable AF index leaves every fixture_id as it is."""
+    try:
+        if af is None:
+            from src.tip_truth import AFIndex
+            af = AFIndex.load(ROOT)
+        return attach_af_ids(rows, af)
+    except Exception as e:                                              # noqa: BLE001
+        print(f"::warning title=Prediction ledger AF id::not attached: {type(e).__name__}: {e}")
+        return {"error": f"{type(e).__name__}: {e}"[:300]}
+
+
 def record_board(path: Path | None = None, *, root: Path | None = None, now: datetime | None = None,
-                 force: bool = False) -> dict:
-    """Append the board's due snapshots. No-op (and no file touched) unless the flag is on."""
+                 force: bool = False, af=None) -> dict:
+    """Append the board's due snapshots. No-op (and no file touched) unless the flag is on. `af`: a
+    src.tip_truth.AFIndex (None = loaded from v9's stored API-Football fixture lists) for attach_af_ids."""
     if not (force or PL.enabled()):
         return {"skipped": f"{PL.FLAG_ENV} is not 'true'"}
     board = read_board(path)
     cov: dict = {}
     rows = team_rows(board, now=now, coverage=cov)
+    af_stats = _attach_af_ids_safe(rows, af) if rows else {}
     stats = PL.append(rows, repo=REPO, writer="team_board", run_id=_run_id(), root=root, now=now)
+    stats["af_fixture_id"] = af_stats
     # coverage check (owner rule 2026-11-18): reported every run, never blocks the predict run
     try:
         rep = coverage_report(board, rows, cov.get("dropped", []))
