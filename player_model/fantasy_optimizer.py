@@ -18,6 +18,13 @@ WHAT IT MAXIMISES. Starting XI points, plus the captain again (a captain is doub
 small weight on the bench -- a bench is not worthless, but a point sitting on it is worth far
 less than a point on the pitch, and weighting it equally would buy expensive reserves.
 
+BENCH RULE (bench="cheapest", owner 2026-12-14, used by the web app board). The default above can
+spend leftover budget on an expensive reserve (a £15.8m forward on the bench), which no FPL player
+would do. bench="cheapest" solves lexicographically instead: (1) the same XI + captain points as the
+starting objective without the bench term, (2) at that exact XI value, the cheapest legal bench,
+(3) among equally cheap benches, the higher bench points. The rest stays in the bank. The default
+bench="weighted" is unchanged for every other caller.
+
 POINTS ARE UNCONDITIONAL. It optimises `xpts_uncond` (conditional points x P(start)) where
 available, because a player who will not start is worth zero however good he is. Feeding it
 conditional points is how a squad ends up full of injured stars.
@@ -41,6 +48,10 @@ MAX_PER_CLUB = 3
 #: A bench point is worth this fraction of a pitch point -- enough to prefer a useful bench,
 #: far too little to justify spending real money on one.
 BENCH_WEIGHT = 0.10
+#: bench rules optimal_squad accepts: the historical weighted bench, or the lexicographic cheapest bench
+BENCH_RULES = ("weighted", "cheapest")
+#: slack on the equality-by-inequality constraints of the lexicographic stages (points / £m)
+LEX_TOL = 1e-6
 
 
 def _points_column(df: pd.DataFrame, points_col: str | None) -> pd.Series | None:
@@ -62,15 +73,45 @@ def _points_column(df: pd.DataFrame, points_col: str | None) -> pd.Series | None
     return base * p
 
 
+def _cheapest_bench_solve(pts: np.ndarray, price: np.ndarray, cons: list, row, n_vars: int):
+    """Lexicographic solve for bench="cheapest": XI + captain points first, then the cheapest bench at
+    exactly that value, then the higher bench points among equally cheap benches. Returns the last
+    successful scipy result, or the first failing one."""
+    from scipy.optimize import milp, LinearConstraint, Bounds
+    kw = {"integrality": np.ones(n_vars), "bounds": Bounds(np.zeros(n_vars), np.ones(n_vars)),
+          "options": {"mip_rel_gap": 0.0}}
+    xi_value = row(y=pts, c=pts)                       # the starting objective without the bench term
+    r1 = milp(c=-xi_value, constraints=cons, **kw)
+    if not r1.success or r1.x is None:
+        return r1
+    z1 = float(xi_value @ np.round(r1.x))
+    cons2 = cons + [LinearConstraint(xi_value, z1 - LEX_TOL, np.inf)]
+    bench_cost = row(x=price, y=-price)                # squad cost minus XI cost
+    r2 = milp(c=bench_cost, constraints=cons2, **kw)
+    if not r2.success or r2.x is None:
+        return r2
+    b2 = float(bench_cost @ np.round(r2.x))
+    cons3 = cons2 + [LinearConstraint(bench_cost, -np.inf, b2 + LEX_TOL)]
+    r3 = milp(c=-row(x=pts, y=-pts), constraints=cons3, **kw)
+    return r3 if r3.success and r3.x is not None else r2
+
+
 def optimal_squad(proj: pd.DataFrame, budget: float = BUDGET,
                   points_col: str | None = None,
-                  exclude_unavailable: bool = True) -> dict:
+                  exclude_unavailable: bool = True,
+                  bench: str = "weighted") -> dict:
     """Solve for the best legal 15. Returns {} when no feasible squad exists.
+
+    bench="weighted" (default, every existing caller): XI + captain + BENCH_WEIGHT x bench points.
+    bench="cheapest" (web app board): the same XI + captain value, then the cheapest legal bench,
+    ties to the higher bench points; leftover budget stays in the bank.
 
     Keys: squad, xi, bench (ordered), captain, vice_captain, formation, total_cost,
     money_remaining, xi_points, captain_points, squad_points, feasible, solver.
     """
     from scipy.optimize import milp, LinearConstraint, Bounds
+    if bench not in BENCH_RULES:
+        raise ValueError(f"bench must be one of {BENCH_RULES}, got {bench!r}")
 
     df = proj.copy().reset_index(drop=True)
     if df.empty or "position" not in df.columns or "price" not in df.columns:
@@ -153,8 +194,11 @@ def optimal_squad(proj: pd.DataFrame, budget: float = BUDGET,
         if cl:
             cons.append(LinearConstraint(row(x=(club == cl).astype(float)), -np.inf, MAX_PER_CLUB))
 
-    res = milp(c=obj, constraints=cons, integrality=np.ones(N),
-               bounds=Bounds(np.zeros(N), np.ones(N)))
+    if bench == "cheapest":
+        res = _cheapest_bench_solve(pts, price, cons, row, N)
+    else:
+        res = milp(c=obj, constraints=cons, integrality=np.ones(N),
+                   bounds=Bounds(np.zeros(N), np.ones(N)))
     if not res.success or res.x is None:
         return {"feasible": False, "reason": res.message}
 
