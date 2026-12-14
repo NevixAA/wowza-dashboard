@@ -1505,7 +1505,19 @@ def one_fixture_identity(index_path: Path | None = None) -> dict:
              f"{len(diff)} stored identity mismatch(es); {rep['kickoff_conflicts_unresolved']} ref(s) with an "
              f"unresolved kickoff conflict; {rep['af_id_conflicts']} AF-id conflict(s)")
     status = RED if diff else (AMBER if rep["kinds"]["kickoff_drift"] or rep["af_id_conflicts"] else GREEN)
-    return _c(lab, status, value, IDENTITY_RULE, ("mismatch: " + ", ".join(diff[:20])) if diff else "")
+    # the AMBER findings by name (2026-12-14: the line was AMBER with an empty detail): AF-id conflict refs, then
+    # every canonical match whose sources disagree on the kickoff with its spread in minutes (the full records:
+    # reports/dashboard/fixture_identity.json kickoff_disagreements, written by the index builder)
+    conf = sorted(ident.loc[ident["identity_note"] == "AF_ID_CONFLICT", "fixture_ref"].astype(str))
+    found = [f"AF-id conflict {len(conf)}: " + ", ".join(conf)] if conf else []
+    drift = (ident[ident["kickoff_drift_min"] > 0].groupby("canonical_fixture_ref", sort=True)
+             .agg(m=("kickoff_drift_min", "max"), src=("kickoff_source", "first")))
+    if len(drift):
+        srcs = ", ".join(f"{k} {v}" for k, v in drift["src"].value_counts().sort_index().items())
+        found.append(f"kickoff drift {len(drift)} (kickoff source: {srcs}): "
+                     + ", ".join(f"{r} {m:.0f}m" for r, m in zip(drift.index, drift["m"])))
+    detail = ("mismatch: " + ", ".join(diff[:20])) if diff else "; ".join(found)
+    return _c(lab, status, value, IDENTITY_RULE, detail[:1500])
 
 
 _evaluate_rules_1_to_12 = evaluate
