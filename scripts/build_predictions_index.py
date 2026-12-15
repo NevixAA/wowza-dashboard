@@ -300,6 +300,7 @@ def identity_doc(rows: pd.DataFrame, ident: pd.DataFrame) -> dict:
     """Split counts (before / after, per kind, per league) and every kickoff disagreement (data-truth findings)."""
     rep = FI.split_report(rows, ident)
     fx = FI._fixtures(rows).merge(ident, on="fixture_ref")
+    fx["kickoff_utc"] = fx["fixture_ref"].map(FI.latest_kickoffs(rows))   # each source's newest kickoff (the drift)
     drift = []
     for cref, g in fx[fx["kickoff_drift_min"] > 0].groupby("canonical_fixture_ref", sort=True):
         drift.append({"canonical_fixture_ref": cref, "league": str(g["league"].iloc[0]),

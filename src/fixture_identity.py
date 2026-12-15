@@ -28,6 +28,11 @@ CANONICAL IDENTITY of a group:
                             one, the members' kickoff when they all agree ('unanimous'); when they disagree it stays
                             MISSING (kickoff_source 'conflict') - never silently picked. kickoff_drift_min records the
                             spread; any drift is a data-truth finding (counted by split_report).
+    A member's kickoff here is the one on its LATEST-predicted ledger row (latest_kickoffs): the newest value its source
+    gave. A provider moves its own kickoff (API-Football TBD placeholders such as Serie B 14:00 UTC, reschedules), and
+    the first row kept that stale value: until 2026-12-14 the "authoritative" kickoff was API-Football's FIRST value
+    (af:1551038 Club Tijuana v Atlante FC 03:00, API-Football's own result says 03:10) and the drift compared stale
+    snapshots. Grouping (which refs are one match) still reads the earliest row, so no identity changes.
     canonical_home/away     the API-Football member's spelling, else the canonical-ref member's (name_source)
 The original fixture_ref / kickoff / names stay on every ledger row; nothing in the ledgers is changed.
 Pure and deterministic: same input, same output. No file read, no clock.
@@ -88,9 +93,26 @@ def _fixtures(rows: pd.DataFrame) -> pd.DataFrame:
     return d.sort_values(sort, kind="mergesort").drop_duplicates("fixture_ref")[FIX_COLS].reset_index(drop=True)
 
 
+def latest_kickoffs(rows: pd.DataFrame) -> pd.Series:
+    """fixture_ref -> the kickoff on its LATEST-predicted row that has one: the newest value its source gave. Rows
+    without a predicted_at column have no order: the first row's kickoff, as _fixtures. A ref without any kickoff is
+    absent (missing stays missing)."""
+    d = rows[["fixture_ref", "kickoff_utc"] + (["predicted_at"] if "predicted_at" in rows.columns else [])].copy()
+    d["fixture_ref"] = d["fixture_ref"].astype(str)
+    d["kickoff_utc"] = pd.to_datetime(d["kickoff_utc"], utc=True, errors="coerce")
+    d = d.dropna(subset=["kickoff_utc"])
+    if "predicted_at" not in d.columns:
+        return d.sort_values("fixture_ref", kind="mergesort").drop_duplicates("fixture_ref").set_index(
+            "fixture_ref")["kickoff_utc"]
+    # the same order as _fixtures (fixture_ref, predicted_at); a row without predicted_at is never the latest
+    d = d.sort_values(["fixture_ref", "predicted_at"], kind="mergesort", na_position="first")
+    return d.drop_duplicates("fixture_ref", keep="last").set_index("fixture_ref")["kickoff_utc"]
+
+
 def resolve_identities(rows: pd.DataFrame) -> pd.DataFrame:
     """IDENT_COLS, one row per fixture_ref of `rows` (ledger rows or one row per fixture)."""
     fx = _fixtures(rows)
+    fx["latest_kickoff_utc"] = fx["fixture_ref"].map(latest_kickoffs(rows))
     parent = {r: r for r in fx["fixture_ref"]}
 
     def find(x):
@@ -131,10 +153,11 @@ def _one(g: pd.DataFrame, note: str) -> pd.DataFrame:
     g = g.sort_values("fixture_ref", kind="mergesort")
     af = g[g["fixture_ref"].str.startswith("af:")]
     head = af.iloc[0] if len(af) else g.iloc[0]
-    ko = pd.to_datetime(g["kickoff_utc"], utc=True, errors="coerce")
+    kcol = "latest_kickoff_utc" if "latest_kickoff_utc" in g.columns else "kickoff_utc"
+    ko = pd.to_datetime(g[kcol], utc=True, errors="coerce")
     kos = ko.dropna().unique()
-    if len(af) and pd.notna(af.iloc[0]["kickoff_utc"]):
-        cko, src = pd.Timestamp(af.iloc[0]["kickoff_utc"]), "api-football"
+    if len(af) and pd.notna(af.iloc[0][kcol]):
+        cko, src = pd.Timestamp(af.iloc[0][kcol]), "api-football"
     elif len(kos) == 1 and ko.notna().all():
         cko, src = pd.Timestamp(kos[0]), "unanimous"
     else:
@@ -165,10 +188,11 @@ def split_report(rows: pd.DataFrame, ident: pd.DataFrame | None = None) -> dict:
     'before' = distinct page keys, 'after' = distinct canonical fixtures. A merged group is counted under every
     kind it shows (accent, name_variant, kickoff_drift; ref_only = only the provider refs differ)."""
     fx = _fixtures(rows)
-    ident = resolve_identities(fx) if ident is None else ident
+    ident = resolve_identities(rows) if ident is None else ident
     fx = fx.merge(ident[["fixture_ref", "canonical_fixture_ref", "kickoff_source", "identity_note"]],
                   on="fixture_ref", how="left")
     fx["_pk"] = page_key(fx)
+    fx["_ko"] = fx["fixture_ref"].map(latest_kickoffs(rows))      # drift: each source's newest kickoff
     kinds: dict = {"accent": 0, "name_variant": 0, "kickoff_drift": 0, "ref_only": 0}
     per_league: dict = {}
     split = 0
@@ -180,7 +204,7 @@ def split_report(rows: pd.DataFrame, ident: pd.DataFrame | None = None) -> dict:
             names = g[side].unique()
             if len(names) > 1:
                 ks.add("accent" if len({TN.norm(n) for n in names}) == 1 else "name_variant")
-        if g["kickoff_utc"].nunique() > 1:
+        if g["_ko"].nunique() > 1:
             ks.add("kickoff_drift")
         if not ks:
             ks.add("ref_only")
