@@ -12,6 +12,12 @@ repaired recipe on the SAME live player-fixtures, first sight, and let settled r
 RECORDER ONLY. It never changes a probability, a tier or a tip, and never raises into predict.
 Log: output/props_r2_shadow.csv, one row per (market, fixture_id, player_id) at FIRST sight, before
 kickoff. Promotion is a separate owner decision, taken on the report below.
+
+ROLLING FILE (2026-12-15). The log reached 102.5 MB and GitHub refused the v9_props push (100 MB
+file limit). Same cure as the odds logs (src/rolling_store, owner-approved 2026-10-22): rows of
+matches already played move ONCE, verbatim, into output/props_r2_shadow_archive/<match_date>.csv.
+No row is changed or dropped. Full-history readers use read_log(); the first-sight check reads
+every archive part, so a rescheduled fixture is never logged twice.
 """
 from __future__ import annotations
 
@@ -27,8 +33,26 @@ ROOT = Path(__file__).resolve().parents[1]
 CHALLENGER_DIR = ROOT / "models" / "challengers" / "props_r2"
 LOG = ROOT / "output" / "props_r2_shadow.csv"
 KEY = ["market", "fixture_id", "player_id"]
+#: played match dates older than this many days leave the live file for the archive
+KEEP_DAYS = 2
 COLUMNS = ["logged_at", "market", "fixture_id", "player_id", "player_name", "league", "match_date",
            "kickoff_utc", "p_served", "p_r2", "r2_required_fail", "r2_version"]
+
+
+def read_log(path: Path = LOG, **read_kw) -> pd.DataFrame:
+    """The whole shadow log as text: archive parts (by match date) + the live file. Empty frame if none."""
+    from src.rolling_store import read_all
+    return read_all(path, dtype=str, keep_default_na=False, **read_kw)
+
+
+def roll_log(path: Path = LOG, today=None) -> dict:
+    """Move played match dates into the archive (src.rolling_store.roll). Idempotent, never raises."""
+    try:
+        from src.rolling_store import roll
+        return roll(path, date_col="match_date", keep_days=KEEP_DAYS, today=today, dedupe_subset=KEY)
+    except Exception as e:                                             # noqa: BLE001
+        print(f"[props_r2_shadow] roll skipped: {e}")
+        return {"error": str(e)}
 
 
 def load_challengers() -> dict:
@@ -70,26 +94,29 @@ class Recorder:
                               "p_served": float(p_served[i]), "p_r2": float(p_r2[i]),
                               "r2_required_fail": bool(fail[i]), "r2_version": ver})
 
-    def flush(self, path: Path = LOG) -> int:
-        """Append FIRST-SIGHT rows only (a key already logged is never rewritten). Never raises."""
-        if not self.rows:
-            return 0
-        try:
-            new = pd.DataFrame(self.rows, columns=COLUMNS).drop_duplicates(KEY, keep="first")
-            new = new[new["fixture_id"] != ""]
-            if path.exists():
-                prev = pd.read_csv(path, dtype=str, keep_default_na=False)
-                seen = set(map(tuple, prev[KEY].to_numpy()))
-                new = new[[tuple(k) not in seen for k in new[KEY].astype(str).to_numpy()]]
-                if new.empty:
-                    return 0
-                new.to_csv(path, mode="a", header=False, index=False)
-            else:
-                new.to_csv(path, index=False)
-            return int(len(new))
-        except Exception as e:                                         # noqa: BLE001
-            print(f"[props_r2_shadow] flush failed: {e}")
-            return 0
+    def flush(self, path: Path = LOG, today=None) -> int:
+        """Append FIRST-SIGHT rows only (a key already logged - live file or archive - is never
+        rewritten), then roll played match dates into the archive. Never raises."""
+        n = 0
+        if self.rows:
+            try:
+                new = pd.DataFrame(self.rows, columns=COLUMNS).drop_duplicates(KEY, keep="first")
+                new = new[new["fixture_id"] != ""]
+                prev = read_log(path, usecols=lambda c: c in KEY)
+                if not prev.empty:
+                    seen = set(map(tuple, prev[KEY].to_numpy()))
+                    new = new[[tuple(k) not in seen for k in new[KEY].astype(str).to_numpy()]]
+                if not new.empty:
+                    if path.exists():
+                        new.to_csv(path, mode="a", header=False, index=False)
+                    else:
+                        new.to_csv(path, index=False)
+                    n = int(len(new))
+            except Exception as e:                                     # noqa: BLE001
+                print(f"[props_r2_shadow] flush failed: {e}")
+                n = 0
+        roll_log(path, today=today)
+        return n
 
 
 def _ll(p, y):
@@ -100,9 +127,11 @@ def _ll(p, y):
 def report(log_path: Path = LOG, ledger_path: Path = ROOT / "output" / "player_ledger.csv") -> dict:
     """Both recipes on the same SETTLED props: n, log loss, Brier, per market. Never raises."""
     try:
-        s = pd.read_csv(log_path, dtype=str, keep_default_na=False)
+        s = read_log(log_path)
         led = pd.read_csv(ledger_path, dtype=str, keep_default_na=False)
     except Exception:                                                  # noqa: BLE001
+        return {"n": 0, "note": "no shadow log or ledger yet"}
+    if s.empty:
         return {"n": 0, "note": "no shadow log or ledger yet"}
     led = led[led["result"].isin(["WIN", "LOSS"])]
     led = led.assign(y=(led["result"] == "WIN").astype(int),
