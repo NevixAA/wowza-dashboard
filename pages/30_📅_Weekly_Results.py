@@ -1,6 +1,7 @@
 """Weekly Results - one Clean Record week at a glance (owner 2026-11-29 "build weekly results page").
 
-For the chosen week (default the latest): TOP-3 settled / won / flat P/L, the staked picks (logical 0.5%), props TOP-3,
+For the chosen week (default the last finished week, owner 2026-12-15; the in-progress week stays selectable):
+TOP-3 settled / won / flat P/L, the staked picks (logical 0.5%), props TOP-3,
 how many predictions were scored; the TOP-3 picks; every model x market over all leagues (settled, pending, pick
 success %, pick expected %, diff, Brier, and the Yes side: how often the event itself happened vs expected); and league
 x model x market with league and model filters (Championship pre-selected). Player props come first with their YES
@@ -75,7 +76,8 @@ def _week_text(w: str) -> str:
 
 
 c1, c2 = st.columns([2, 3])
-week = c1.selectbox("Week", WEEKS, index=0, format_func=_week_text, key="wr_week")
+# opens on the last FINISHED week (owner 2026-12-15); the in-progress week is still in the list
+week = c1.selectbox("Week", WEEKS, index=W.default_week_index(WEEKS), format_func=_week_text, key="wr_week")
 c2.caption(f"Clean Record from {START:%d.%m.%Y %H:%M} UTC. Gameweek = Monday–Sunday (the TOP-3 league week). "
            "Late games, props, corners, cards and Pro settle the night after they are played.")
 

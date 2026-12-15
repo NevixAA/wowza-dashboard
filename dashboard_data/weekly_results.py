@@ -123,6 +123,19 @@ def weeks(gw_clean: pd.DataFrame, top3_clean: pd.DataFrame, props_clean: pd.Data
     return sorted((w for w in found if week_dates(w)), reverse=True)
 
 
+def default_week_index(week_list: list[str], now=None) -> int:
+    """Index in `week_list` (newest first) of the week the page opens on: the newest week whose Sunday (UTC) has
+    ended (owner 2026-12-15 "default to the last finished week"). The in-progress week stays in the list. When no
+    listed week has ended yet, the newest one (0)."""
+    t = pd.Timestamp(now) if now is not None else pd.Timestamp.now(tz="UTC")
+    today = (t.tz_convert("UTC") if t.tzinfo else t).date()
+    for i, w in enumerate(week_list or []):
+        d = week_dates(w)
+        if d is not None and today > _dt.date.fromisoformat(d[1]):
+            return i
+    return 0
+
+
 # ── summary tiles ────────────────────────────────────────────────────────────────────────────────
 def _result(d: pd.DataFrame) -> pd.Series:
     return d["result"].astype(str).str.strip().str.upper() if "result" in d.columns else pd.Series(dtype=str)
