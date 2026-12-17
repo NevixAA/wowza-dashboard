@@ -33,7 +33,8 @@ def load_latest(path: Path | None = None) -> dict | None:
 def tiles(rep: dict) -> list[dict]:
     sc, rw = rep["status_counts"], rep["rows"]
     helps = {"CANDIDATE": "All five criteria hold. A proposal for the owner; nothing is tipped or staked.",
-             "NEAR": "At least 2 of criteria 1-4 and 75+ settled live predictions.",
+             "NEAR": "At least 2 of criteria 1-4, 75+ settled live predictions, and a value check holds: "
+                     "criterion 2 (ROI at the bar) or 3 (CLV measured >= 0). Volume + calibration alone is not near.",
              "NOT_YET": "The failing criteria are named per cell.",
              "NO_PRICE": "Not one settled live row of the cell has a captured price: ROI and CLV cannot be judged."}
     out = [{"label": k.replace("_", " "), "value": str(sc[k]), "help": helps[k]} for k in STATUSES]
