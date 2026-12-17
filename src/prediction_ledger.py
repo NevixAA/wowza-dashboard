@@ -44,6 +44,9 @@ THIS FILE IS SHARED VERBATIM WITH NevixAA/wowzaV9-Pro (src/prediction_ledger.py 
 pandas and the standard library only, so one schema and one key serve both repos and the two ledgers
 join on `fixture_id` (API-Football fixture id). Change it in both places or not at all
 (tests/test_prediction_ledger.py pins SCHEMA_VERSION and the column list).
+EXCEPTION (owner-approved fix 6, 2026-12-17): write_settled / keep_first_settled_at keep each settled row's FIRST
+settled_at. Schema and key are unchanged; the copies in Pro (server /srv/wowza/pro) and wowza_v11 still restamp
+every run until they take the same change.
 """
 from __future__ import annotations
 
@@ -668,14 +671,124 @@ def settled_path(settled_root: Path, root: Path, raw_path: Path) -> Path:
     return Path(settled_root) / Path(raw_path).relative_to(Path(root))
 
 
+def _split_stamp(line: str) -> tuple | None:
+    """(body, settled_at) of one settled-view CSV line. settled_at is the view's LAST column and is an ISO-8601
+    UTC stamp or empty (never a comma, never quoted), so the line splits at its last comma. None: not splittable."""
+    body, sep, stamp = line.rpartition(",")
+    return (body, stamp) if sep and '"' not in stamp else None
+
+
+#: The outcome of a settled row: SETTLED_EXTRA without result_source / settled_at. A settled row whose outcome
+#: columns are unchanged keeps its first settled_at even when its result source label changed.
+OUTCOME_COLS = ["outcome_status", "y", "home_goals", "away_goals", "outcome_value", "log_loss", "brier", "rps",
+                "log_score"]
+SETTLED_AT_COUNTS = ("settled_at_kept", "settled_at_new", "changed_after_settle", "source_changed_after_settle",
+                     "settled_at_merge_skipped")
+
+
+def keep_first_settled_at(text: str, old_text: str | None) -> tuple:
+    """Carry every row's FIRST settled_at forward from the view already on disk (owner 2026-12-17, fix 6).
+
+    WHY. The view is rebuilt from the raw ledger on every run and the outcome functions stamp settled_at = the
+    run's time on every settled row, so each run rewrote every settled row (only settled_at changed: 2026-12-17
+    07:56 run, 1,039,217 rows) and the real settle time was lost.
+
+    RULE. A row of `text` that carries a settled_at takes the old file's settled_at when the old file has the same
+    row (same ledger key) with a settled_at and the SAME outcome (OUTCOME_COLS: status, y, scores, outcome value,
+    metrics). Every other row keeps what this run gave it:
+      - a newly settled row: the current time (its first settle);
+      - a settled row whose outcome changed since: current behaviour, the new outcome and the new time.
+    Settled results stand, so no change after settlement is silent: an outcome change (including a settled row that
+    is no longer settled) is counted in `changed_after_settle`, a change of another column only (the result source
+    label) in `source_changed_after_settle` (it keeps its first settled_at), and both are listed in `examples`.
+    Outcomes are never touched here; only settled_at is carried. Returns (text, counts). Without an old file or with
+    a different header, `text` comes back unchanged (a different header is counted as skipped)."""
+    counts = dict.fromkeys(SETTLED_AT_COUNTS, 0)
+    counts["examples"] = []
+    new_lines = text.split("\n")
+    if not old_text:
+        counts["settled_at_new"] = sum(1 for ln in new_lines[1:] if (s := _split_stamp(ln)) and s[1])
+        return text, counts
+    old_lines = old_text.split("\n")
+    header = next(csv.reader([new_lines[0]]))
+    if new_lines[0] != old_lines[0] or not header or header[-1] != "settled_at":
+        counts["settled_at_merge_skipped"] = 1
+        return text, counts
+    old_stamp: dict = {}
+    for ln in old_lines[1:]:
+        s = _split_stamp(ln)
+        if s and s[1]:
+            old_stamp[s[0]] = s[1]
+    out = list(new_lines)
+    matched: set = set()
+    unmatched = []                                  # (line index, body) of stamped rows with no identical old row
+    for i in range(1, len(new_lines)):
+        s = _split_stamp(new_lines[i])
+        if s is None or not s[1]:
+            continue
+        first = old_stamp.get(s[0])
+        if first:                                   # the same row, only the stamp differs: keep the first one
+            matched.add(s[0])
+            counts["settled_at_kept"] += 1
+            out[i] = f"{s[0]},{first}"
+        else:
+            unmatched.append((i, s[0]))
+    gone = [b for b in old_stamp if b not in matched]
+    if not gone or not set(KEY_COLS) | set(OUTCOME_COLS) <= set(header):
+        counts["settled_at_new"] += len(unmatched)
+        return "\n".join(out), counts
+    # A settled row of the old file with no identical row now: something changed after it settled.
+    ki = [header.index(c) for c in KEY_COLS]
+    oi = [header.index(c) for c in OUTCOME_COLS]
+    si = header.index("outcome_status")
+    old_by_key = {}
+    for b in gone:
+        r = next(csv.reader([b + ","]))
+        if len(r) == len(header):
+            old_by_key[tuple(r[j] for j in ki)] = (r, old_stamp[b])
+    for i, body in unmatched:
+        r = next(csv.reader([body + ","]))
+        o = old_by_key.pop(tuple(r[j] for j in ki), None) if len(r) == len(header) else None
+        if o is None:                               # first settle
+            counts["settled_at_new"] += 1
+            continue
+        k = "|".join(r[j] for j in ki)
+        if [r[j] for j in oi] == [o[0][j] for j in oi]:
+            out[i] = f"{body},{o[1]}"
+            counts["settled_at_kept"] += 1
+            counts["source_changed_after_settle"] += 1
+            diff = [f"{c} {a!r} -> {b!r}" for c, a, b in zip(header[:-1], o[0][:-1], r[:-1]) if a != b]
+            counts["examples"].append(f"{k}: same outcome, {', '.join(diff)} (first settled_at kept)")
+        else:
+            counts["settled_at_new"] += 1
+            counts["changed_after_settle"] += 1
+            counts["examples"].append(f"{k}: {o[0][si]} -> {r[si]} (outcome changed: current outcome kept, new "
+                                      f"settled_at)")
+    if old_by_key:                                  # settled rows that are no longer settled (no stamp now)
+        for ln in new_lines[1:]:
+            s = _split_stamp(ln)
+            if not ln or (s is not None and s[1]):
+                continue
+            r = next(csv.reader([ln]))
+            o = old_by_key.pop(tuple(r[j] for j in ki), None) if len(r) == len(header) else None
+            if o is not None and r[:-1] != o[0][:-1]:
+                counts["changed_after_settle"] += 1
+                counts["examples"].append(f"{'|'.join(r[j] for j in ki)}: {o[0][si]} -> {r[si]} (no longer "
+                                          "settled: current outcome kept)")
+            if not old_by_key:
+                break
+    return "\n".join(out), counts
+
+
 def write_settled(outcome_of, *, repo: str, root: Path | None = None, settled_root: Path | None = None,
                   models: tuple | None = None) -> dict:
     """Rebuild the settled VIEW of every raw partition of `repo` (optionally only some model_ids).
     The raw ledger is only READ. Each view is asserted 1:1 with its raw file (same row count, same keys,
-    same order) and written only when its content changed."""
+    same order) and written only when its content changed. A row already settled in the view on disk keeps its
+    FIRST settled_at (keep_first_settled_at), so a run that settles nothing new writes nothing."""
     root = Path(root or LEDGER_DIR)
     settled_root = Path(settled_root or SETTLED_DIR)
-    stats = {"partitions": 0, "rows": 0, "written": 0, "settled": 0}
+    stats = {"partitions": 0, "rows": 0, "written": 0, "settled": 0, **dict.fromkeys(SETTLED_AT_COUNTS, 0)}
     for p in partitions(root):
         part = parse_partition(root, p)
         if part["repo"] != repo or (models and part["model_id"] not in models):
@@ -686,10 +799,25 @@ def write_settled(outcome_of, *, repo: str, root: Path | None = None, settled_ro
         assert view[KEY_COLS].equals(raw[KEY_COLS]), f"{p}: settled view keys differ from the raw ledger"
         sp = settled_path(settled_root, root, p)
         text = view.to_csv(index=False, lineterminator="\n")
+        old = sp.read_text(encoding="utf-8") if sp.exists() else None
+        if text.count("\n") == len(view) + 1:              # one line per row: settled_at is carried per line
+            text, kept = keep_first_settled_at(text, old)
+        else:
+            kept = {**dict.fromkeys(SETTLED_AT_COUNTS, 0), "settled_at_merge_skipped": 1, "examples": []}
+        for k in SETTLED_AT_COUNTS:
+            stats[k] += kept[k]
+        rel = sp.relative_to(settled_root).as_posix()
+        if kept["settled_at_merge_skipped"]:
+            print(f"[prediction_ledger] {rel}: settled_at not carried forward (header changed or a multi-line "
+                  "cell) - this run's stamps written")
+        if kept["examples"]:
+            print(f"[prediction_ledger] {rel}: {kept['changed_after_settle']} settled row(s) with a changed outcome, "
+                  f"{kept['source_changed_after_settle']} with a changed "
+                  f"result source after settlement; e.g. " + "; ".join(kept["examples"][:3]))
         stats["partitions"] += 1
         stats["rows"] += len(view)
         stats["settled"] += int((view["outcome_status"] == "SETTLED").sum())
-        if sp.exists() and sp.read_text(encoding="utf-8") == text:
+        if old == text:
             continue
         sp.parent.mkdir(parents=True, exist_ok=True)
         sp.write_text(text, encoding="utf-8", newline="")

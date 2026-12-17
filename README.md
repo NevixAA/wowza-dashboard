@@ -1,30 +1,35 @@
 # wowza-dashboard (GENERATED - do not edit by hand)
 
-This repository is the SLIM deployment of the Wowza Streamlit dashboard. It is **generated** from
-the v9 production repo (NevixAA/wowza-betting) by `scripts/build_dashboard_repo.py` and pushed as
-a whole. Any hand edit here is overwritten by the next build: change the code in v9, then rebuild.
+This repository is the code of the Wowza admin dashboard (Streamlit). It is **generated** from the v9
+production repo (NevixAA/wowza-betting) by `scripts/build_dashboard_repo.py` and pushed as a whole by the
+Wowza server job `dashboard_sync` (runs every 30 minutes, commits only when the code changed). Any hand edit
+here is overwritten by the next build: change the code in v9 instead.
 
+* Built from v9 commit: `707ca93d2197890732213996424b67b16b780c30` at 2026-12-17T18:17:12Z. Build id `4daf8d59a7d05880`, dashboard schema 1.
 * Code: the dashboard's pages and the modules they import, listed in `deploy/dashboard_manifest.json`.
-* Data: NOT in this repo. `dashboard_data/remote_mirror.py` downloads the manifest's data files from
-  `https://raw.githubusercontent.com/NevixAA/wowza-betting/main/<path>` into the same relative paths
-  at startup and then at most every 10 minutes (the `deploy/SLIM` marker switches it on).
-* Built from v9 commit: `6467eb8e01c0f405a2e4729accfe7b7490d85f3b` at 2026-12-17T07:17:07Z. Build id `88dd873b6777dd6c`, dashboard schema 1.
-* Code/data skew: `deploy/BUILD_INFO.json` records this build; the app compares it with v9's manifest
-  at the mirrored data SHA and warns (STALE_BUILD / INCOMPATIBLE / UNKNOWN) when they disagree.
+  No data, no models and no prices are in this repo.
+* Where it runs: self-hosted on the Wowza server, behind a login. The server pulls
+  this repo's `main` every 30 minutes and restarts the app only when the code changed. The Streamlit Cloud app
+  is retired (owner 2026-12-07; v9 `docs/DATA_STORE.md`, decision 2).
+* Data: on the server, `dashboard_data/remote_mirror.py` copies the manifest's data files from a local copy of
+  v9's files (`WOWZA_LOCAL_DATA_ROOT`, refreshed every 20 minutes from the current v9 snapshot) and the private
+  price files from `WOWZA_PRIVATE_LOCAL_ROOT`; no GitHub token is needed. Without `WOWZA_LOCAL_DATA_ROOT` it
+  downloads the files from GitHub, which needs a read token because v9 is private (`dashboard_data/gh_read.py`).
+* Code/data skew: `deploy/BUILD_INFO.json` records this build; the app compares it with v9's manifest at the
+  mirrored data SHA and warns (STALE_BUILD / INCOMPATIBLE / UNKNOWN) when they disagree.
 
-## What the dashboard shows (from the 2026-11-21 go-live)
+## What the dashboard shows
 
-* **Clean Record first.** Every results figure (Home, Tips, Leagues, Success Rates, Player Props, Overview,
-  Model Performance, Clean Record page) counts only tips generated and played on or after the owner's Clean
-  Record start (v9 `config.CLEAN_RECORD_START`, 2026-11-21): units (flat 1u), ROI, hit rate, n and a matchday
-  block-bootstrap 95% CI. Before the start each reads 0 / "no settled tips yet".
-* **Before the repairs** (pre-2026-11-21, old models and the retired Big / Medium / Small gap tiers) is a
-  separate, labelled section, for comparison only, never in a Clean Record total. The Clean Record page shows
-  both side by side.
-* **Bars & Cells**: every league x market cell of the owner-approved bars proposal with its one qualifying
-  bar, status (PROVEN / PROMISING / UNPROVEN / WITHDRAWN / OFF) and stake. Staked = a recorded policy stake > 0; every
-  other tip is paper.
-* Clean retrained team models and clean props models serve from the go-live; there is no global bar and no
-  tier on a future tip.
+* **Clean Record first.** Every results figure counts only tips generated and played on or after the owner's
+  Clean Record start, 2026-11-19T06:41:48Z, the go-live merge (owner 2026-11-18; v9
+  `config/trustworthy_performance.json`, read by `config.CLEAN_RECORD_START`).
+* **Before the repairs** (older models and the retired SNIPER / MARKSMAN / VALUABLE tiers, shown as Big /
+  Medium / Small gap) is a separate, labelled section, for comparison only, never in a Clean Record total.
+* **TOP-3 per league** (T1 best value, T2 safest, T3 risky value) under the owner-approved per-league bars
+  (v9 `config/top3_tiers_p11.json`). Only a pick that clears its league's own bar and the league's gate shows
+  the flat "0.5% stake"; every other pick shows "No stake: <reason>". No program places a bet.
+* **Bars**: every league x market cell of the serving bars with its one bar and status (PROVEN / PROMISING /
+  UNPROVEN / OFF); there is no global bar. "Staked" has one definition everywhere (v9 `src/staked.py`).
+* Operations pages: System Health, Migration, Admin Board, Weekly Results.
 
-Full instructions: `deploy/README_DASHBOARD_DEPLOY.md`.
+Deploy notes: `deploy/README_DASHBOARD_DEPLOY.md` (written for the earlier Streamlit Cloud deployment).
