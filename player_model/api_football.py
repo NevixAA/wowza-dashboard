@@ -413,13 +413,16 @@ def get_injured_players(league_id: int, season: str, date_str: str) -> set[int]:
     return injured
 
 
-def get_injured_players_for_fixture(fixture_id: int) -> set[int] | None:
+def get_fixture_injury_list(fixture_id: int) -> dict | None:
     """
-    API-Football player IDS listed on /injuries for ONE fixture (that fixture's own list, every entry type,
-    as get_injured_players). Same client, key and 4-hour cache.
+    The API-Football /injuries list of ONE fixture (that fixture's own list, every entry type, as
+    get_injured_players), one call through the same client, key and 4-hour cache:
+        {"fixture_id": int, "fetched_at": "YYYY-MM-DDTHH:MM:SSZ" | None,
+         "entries": [{"player_id", "player_name", "team_id", "team_name", "type", "reason"}, ...]}
+    fetched_at = when the provider answer was fetched (the cache stamp, cached_at_utc); None when unknown.
 
     None when no answer could be had (no key, network error, non-200, or an answer that carries an API error):
-    the caller then keeps its previous rule. An empty set is a real answer: nobody is listed.
+    the caller then keeps its previous rule. An empty `entries` is a real answer: nobody is listed.
 
     WHY (owner 2026-12-18, "injured or missing players never get picks"): get_injured_players is asked for
     TODAY's date and API-Football's ?date= covers fixtures on that date only, so a player out for a fixture
@@ -427,13 +430,15 @@ def get_injured_players_for_fixture(fixture_id: int) -> set[int] | None:
     (Sat 2026-12-19) from 18 Dec, kept his props tips on the 18 Dec runs.
 
     An entry naming a DIFFERENT fixture id is not counted (the list is this fixture's only); an entry without
-    a player id is skipped. Both are counted in the log line.
+    a player id is skipped; a player listed twice is kept once (first entry). Counted in the log line.
     """
     fid = int(fixture_id)
-    data = _get("/injuries", {"fixture": fid}, cache_hours=4)
+    params = {"fixture": fid}
+    data = _get("/injuries", params, cache_hours=4)
     if not data or data.get("errors"):
         return None
-    injured: set[int] = set()
+    entries: list[dict] = []
+    seen: set[int] = set()
     no_id = other = 0
     for entry in data.get("response") or []:
         efx = (entry.get("fixture") or {}).get("id")
@@ -445,15 +450,32 @@ def get_injured_players_for_fixture(fixture_id: int) -> set[int] | None:
             except (TypeError, ValueError):
                 other += 1
                 continue
-        pid = (entry.get("player") or {}).get("id")
+        player = entry.get("player") or {}
         try:
-            injured.add(int(pid))
+            pid = int(player.get("id"))
         except (TypeError, ValueError):
             no_id += 1
+            continue
+        if pid in seen:
+            continue
+        seen.add(pid)
+        team = entry.get("team") or {}
+        entries.append({"player_id": pid,
+                        "player_name": repair_text(player.get("name")) if player.get("name") else None,
+                        "team_id": _int_or_none(team.get("id")),
+                        "team_name": repair_text(team.get("name")) if team.get("name") else None,
+                        "type": player.get("type"), "reason": player.get("reason")})
     if no_id or other:
         print(f"[injuries] fixture {fid}: {no_id} entr(ies) without a player id, "
               f"{other} naming another fixture - skipped")
-    return injured
+    return {"fixture_id": fid, "fetched_at": cached_at_utc("/injuries", params), "entries": entries}
+
+
+def get_injured_players_for_fixture(fixture_id: int) -> set[int] | None:
+    """The player IDS of get_fixture_injury_list (None when no answer could be had; an empty set is a real
+    answer: nobody is listed)."""
+    lst = get_fixture_injury_list(fixture_id)
+    return None if lst is None else {e["player_id"] for e in lst["entries"]}
 
 
 def get_fixture_status(league_id: int, season: str, date_str: str, home: str, away: str) -> tuple[str | None, int | None]:

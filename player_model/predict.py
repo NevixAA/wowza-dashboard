@@ -67,38 +67,45 @@ def _lookup_fixture_id(league, date_str: str, home, away) -> int | None:
         return None
 
 
-def fetch_fixture_injuries(fixture_ids, fetch=None) -> dict[int, set[int]]:
-    """{fixture_id: API-Football player ids listed injured/missing for THAT fixture}, one /injuries?fixture= call
-    per distinct fixture (api_football.get_injured_players_for_fixture, 4-hour cache). A fixture whose list
-    could not be fetched is left out and named in the log line: it keeps the league list for today only (the
-    rule before 2026-12-18). Never raises."""
+def fetch_fixture_injury_lists(fixture_ids, fetch=None) -> dict[int, dict]:
+    """{fixture_id: that fixture's /injuries list} (api_football.get_fixture_injury_list: entries with player id,
+    type, reason; fetched_at), one call per distinct fixture, 4-hour cache. A fixture whose list could not be
+    fetched is left out and named in the log line: it keeps the league list for today only (the rule before
+    2026-12-18). Never raises."""
     if fetch is None:
         try:
-            from player_model.api_football import get_injured_players_for_fixture as fetch
+            from player_model.api_football import get_fixture_injury_list as fetch
         except Exception as ex:                                        # noqa: BLE001
             print(f"[predict] per-fixture injury lists unavailable ({type(ex).__name__}: {ex}); "
                   f"today's league list only")
             return {}
-    out: dict[int, set[int]] = {}
+    out: dict[int, dict] = {}
     failed: list[int] = []
     for fid in dict.fromkeys(_af_id(f) for f in fixture_ids):     # distinct, slate order
         if fid is None:
             continue
         try:
-            ids = fetch(fid)
-            ids = None if ids is None else {int(i) for i in ids}
+            lst = fetch(fid)
+            if lst is not None:
+                lst = {**lst, "entries": [{**e, "player_id": int(e["player_id"])} for e in lst.get("entries") or []]}
         except Exception as ex:                                        # noqa: BLE001
             print(f"[predict] injury list for fixture {fid} failed: {type(ex).__name__}: {ex}")
-            ids = None
-        if ids is None:
+            lst = None
+        if lst is None:
             failed.append(fid)
             continue
-        out[fid] = ids
-    print(f"[predict] Injury filter (per fixture): {sum(len(v) for v in out.values())} player(s) listed "
+        out[fid] = lst
+    print(f"[predict] Injury filter (per fixture): {sum(len(v['entries']) for v in out.values())} player(s) listed "
           f"across {len(out)} fixture(s)"
           + (f"; {len(failed)} fixture list(s) not fetched, those keep today's league list only: "
              f"{failed[:20]}{' ...' if len(failed) > 20 else ''}" if failed else ""))
     return out
+
+
+def fetch_fixture_injuries(fixture_ids, fetch=None) -> dict[int, set[int]]:
+    """{fixture_id: API-Football player ids listed injured/missing for THAT fixture} (fetch_fixture_injury_lists)."""
+    return {f: {e["player_id"] for e in lst["entries"]}
+            for f, lst in fetch_fixture_injury_lists(fixture_ids, fetch).items()}
 
 
 def injured_for_fixture(pid, league, fixture_id, league_today: dict, by_fixture: dict) -> bool:
@@ -627,7 +634,15 @@ def run_player_predictions(
                 print(f"[predict] Injury filter: {_n_inj} injured/suspended players loaded")
         except Exception as _e:
             print(f"[predict] Injury fetch failed: {_e}")
-        injured_by_fixture = fetch_fixture_injuries(bets["fixture_id"].tolist())
+        _inj_lists = fetch_fixture_injury_lists(bets["fixture_id"].tolist())
+        injured_by_fixture = {f: {e["player_id"] for e in lst["entries"]} for f, lst in _inj_lists.items()}
+        # The same lists, written unchanged for the product (output/props_injuries/, pil/1.0): the app applies the
+        # same rule to its player picks and pick accuracy. Information only: never changes a tip; never raises.
+        try:
+            from player_model.props_injury_lists import record as _pil_record
+            print(f"[props_injuries] {_pil_record(_inj_lists, bets)}")
+        except Exception as _e:                                        # noqa: BLE001
+            print(f"[props_injuries] not written: {type(_e).__name__}: {_e}")
 
     payloads = {m: load_model(m) for m in config.SERVED_MARKETS}   # + goals3 (rare research, base rate)
     missing  = [m for m, p in payloads.items() if p is None]

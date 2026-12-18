@@ -509,6 +509,10 @@
    "bytes": 12305
   },
   {
+   "path": "player_model/props_injury_lists.py",
+   "bytes": 8942
+  },
+  {
    "path": "player_model/props_matchup_context.py",
    "bytes": 34538
   },
