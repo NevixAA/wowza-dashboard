@@ -1617,6 +1617,35 @@
    "provider_names": {},
    "season_rule": null,
    "evidence": "competition name as API-Football writes it in player_history.parquet (rows with no season label); registered so the rows are classified as national-team football. No model, no props, no API-Football id or season convention held by any repo source."
+  },
+  {
+   "id": "israel_ligat_ha_al",
+   "name": "Israel Ligat Ha'Al",
+   "aliases": [],
+   "model_type": null,
+   "production_state": "COLLECTION_ONLY",
+   "enabled": false,
+   "paper": false,
+   "competition_type": "club_league",
+   "props": false,
+   "odds_api_props": false,
+   "fpl": false,
+   "country": "Israel",
+   "timezone": "Asia/Jerusalem",
+   "football_data_code": null,
+   "football_data_format": null,
+   "api_football_id": null,
+   "odds_api_sport_key": null,
+   "sofascore_tournament_id": null,
+   "api_football_only": false,
+   "api_football_extra_seasons": [],
+   "provider_names": {},
+   "season_rule": {
+    "type": "start_year",
+    "start_month": 7
+   },
+   "side_models_only": true,
+   "evidence": "owner 2026-12-18 ('Yes, train the 6'): registered ONLY for the corners / cards side models (config/side_only_leagues.json), so their learning-ledger rows have a league slug (src/prediction_ledger refuses a league the registry does not know). api_football_id is null ON PURPOSE: the provider id (383) lives in config/side_only_leagues.json only, and every registry collector, model and tip path selects leagues by their registry API-Football id, football-data code or OddsAPI key (all null here), so none of them collects, predicts or tips this league. Season rule: API-Football /leagues?id=383 seasons run from August to May, labelled by their start year (checked 2026-12-18)."
   }
  ],
  "league_fields_lr_1_2": {

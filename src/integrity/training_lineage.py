@@ -37,6 +37,11 @@ CHAMPIONS = ROOT / "models" / "registry" / "current_champions.json"
 #: `python -m src.side_models.reproduce --evidence` (re-trained from the recorded data ref, byte + probability parity)
 SIDE_EVIDENCE_REL = "reports/lineage/side_models_lineage_evidence.json"
 SIDE_ARTIFACT_REL = "models/side_models/side_models.json"
+SIDE_RECIPE_REL = "config/side_models_recipe.json"
+#: the side-model-only leagues' OWN artifact (owner 2026-12-18; `python -m src.side_models.reproduce --target side_only`)
+SIDE_ONLY_ARTIFACT_REL = "models/side_models/side_only/side_models.json"
+SIDE_ONLY_EVIDENCE_REL = "reports/lineage/side_only_lineage_evidence.json"
+SIDE_ONLY_RECIPE_REL = "config/side_only_recipe.json"
 LINEAGE_VERSION = "training-lineage-1.0"
 PASS, WARN, FAIL, UNVERIFIED = "PASS", "WARN", "FAIL", "UNVERIFIED"
 _RANK = {PASS: 0, WARN: 1, UNVERIFIED: 1, "UNKNOWN": 1, FAIL: 2}
@@ -268,28 +273,32 @@ def evaluate(root: Path | None = None, evidence: dict | None = None) -> dict:
     side = side_lineage(root)
     if side is not None:
         models["side:side_models.json"] = side
+    side_only = side_lineage(root, SIDE_ONLY_ARTIFACT_REL, SIDE_ONLY_EVIDENCE_REL, SIDE_ONLY_RECIPE_REL)
+    if side_only is not None:
+        models["side_only:side_models.json"] = side_only
     status = worst(m["status"] for m in models.values()) if models else UNVERIFIED
     return {"version": LINEAGE_VERSION, "status": status,
             "evidence_file": "reports/lineage/training_lineage_evidence.json",
             "evidence_generated_at": (evidence or {}).get("generated_at"), "models": models}
 
 
-def side_lineage(root: Path | None = None) -> dict | None:
+def side_lineage(root: Path | None = None, artifact_rel: str = SIDE_ARTIFACT_REL,
+                 evidence_rel: str = SIDE_EVIDENCE_REL, recipe_rel: str = SIDE_RECIPE_REL) -> dict | None:
     """The side-model artifact's lineage: PASS only when its evidence names the artifact's CURRENT sha256, the
     recipe's model_version equals the artifact's, and the recorded reproduction passed. None when the tree has
-    no side-model artifact (nothing to verify)."""
+    no side-model artifact (nothing to verify). The *_rel arguments name the side-only artifact's files."""
     root = root or ROOT
-    art = root / SIDE_ARTIFACT_REL
+    art = root / artifact_rel
     sha = _sha256(art)
     if sha is None:
         return None
     try:
-        ev = json.loads((root / SIDE_EVIDENCE_REL).read_text(encoding="utf-8"))
+        ev = json.loads((root / evidence_rel).read_text(encoding="utf-8"))
     except Exception:                                                  # noqa: BLE001
         ev = None
     try:
         mv = json.loads(art.read_text(encoding="utf-8")).get("model_version")
-        recipe = json.loads((root / "config" / "side_models_recipe.json").read_text(encoding="utf-8"))
+        recipe = json.loads((root / recipe_rel).read_text(encoding="utf-8"))
     except Exception:                                                  # noqa: BLE001
         mv, recipe = None, {}
     if ev is None:
@@ -297,10 +306,10 @@ def side_lineage(root: Path | None = None) -> dict | None:
     elif ev.get("artifact_sha256") != sha:
         st, why = UNVERIFIED, "evidence is for another file version (side models changed since they were verified)"
     elif not (mv and recipe.get("model_version") == mv == ev.get("model_version")):
-        st, why = UNVERIFIED, "config/side_models_recipe.json does not record the served model_version"
+        st, why = UNVERIFIED, f"{recipe_rel} does not record the served model_version"
     else:
         st, why = ev.get("status", UNVERIFIED), ev.get("summary", "")
-    return {"payload": SIDE_ARTIFACT_REL, "artifact_sha256_16": sha[:16], "status": st, "why": why,
+    return {"payload": artifact_rel, "artifact_sha256_16": sha[:16], "status": st, "why": why,
             "model_version": mv, "data_ref": (ev or {}).get("data_ref")}
 
 
