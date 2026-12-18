@@ -655,6 +655,23 @@ def attach_team_rolls(df: pd.DataFrame, roll: pd.DataFrame) -> pd.DataFrame:
                     how="left")
 
 
+#: Read-only observers of the team-match table build_features computes: each is called once per build with that
+#: table (and the rolling window n), after it is built and before any feature is read from it. An observer must not
+#: write into the table; an observer error is printed and the build goes on with every value unchanged. Empty in
+#: training. player_model.props_matchup_context registers one in the props serve run to record each opponent value's
+#: window and its league norm (pmc/1.1, owner 2026-12-18 pitch view). tests/test_props_matchup_context.py pins that
+#: the features are identical with and without an observer.
+TEAM_TABLE_OBSERVERS: list = []
+
+
+def _observe_team_table(t: pd.DataFrame, n: int) -> None:
+    for fn in list(TEAM_TABLE_OBSERVERS):
+        try:
+            fn(t, n)
+        except Exception as ex:                                        # noqa: BLE001 - never into the build
+            print(f"[features] team-table observer failed ({type(ex).__name__}: {ex}); features unchanged")
+
+
 def _team_rolling(t: pd.DataFrame, n: int) -> pd.DataFrame:
     """Pre-match rolling value of each _TEAM_ROLL quantity per team: the mean of its last n
     fixtures that measure it (strictly before the fixture; min sample; _roll_measured)."""
@@ -1331,6 +1348,7 @@ def build_features(match_rows: list[dict], n: int = None, copy: bool = True) -> 
     df["_tkey"], df["_okey"] = _team_keys(df)
     t = team_match_table(df)
     if not t.empty:
+        _observe_team_table(t, n)
         df = attach_team_rolls(df, _team_rolling(t, n))
         df["_day"] = pd.to_datetime(df["date"], errors="coerce").dt.normalize()
         df = df.merge(_league_asof(t), on=["league", "_day"], how="left")
