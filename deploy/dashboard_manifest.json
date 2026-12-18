@@ -509,6 +509,10 @@
    "bytes": 12305
   },
   {
+   "path": "player_model/props_matchup_context.py",
+   "bytes": 15124
+  },
+  {
    "path": "player_model/props_r2_shadow.py",
    "bytes": 6606
   },

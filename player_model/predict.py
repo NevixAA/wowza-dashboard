@@ -610,6 +610,15 @@ def run_player_predictions(
     except Exception as _e:                                            # noqa: BLE001
         print(f"[predict] props R2 shadow unavailable: {_e}")
         _r2_shadow = None
+    # MATCHUP CONTEXT (owner 2026-12-17, "matchup notes, stage 2"): the serving frame's opponent values
+    # (opponent-team aggregates, never a named defender) persisted per player-fixture for the app's notes,
+    # labelled "context, not proven". Copies values out of feat_df; never changes a probability or tip.
+    try:
+        from player_model.props_matchup_context import recorder as _pmc_recorder
+        _pmc = _pmc_recorder()
+    except Exception as _e:                                            # noqa: BLE001
+        print(f"[predict] props matchup context unavailable: {_e}")
+        _pmc = None
 
     # Perf: index the history ONCE and lowercase the team column ONCE. Previously every match
     # re-scanned the full 230k-row history per player (O(matches x players x rows)) which pushed
@@ -914,6 +923,9 @@ def run_player_predictions(
                    .reset_index(drop=True) if len(_feats) else _feats)
         if feat_df.empty:
             continue
+        if _pmc is not None:
+            _pmc.add(feat_df, fixture_id=match_row.get("fixture_id"), league=str(league),
+                     kickoff_utc=match_row.get("kickoff_utc", ""), home=home, away=away)
 
         # Predict all markets
         for market, payload in payloads.items():
@@ -1137,6 +1149,8 @@ def run_player_predictions(
     if _r2_shadow is not None:
         _n_r2 = _r2_shadow.flush()
         print(f"[props_r2_shadow] +{_n_r2} first-sight row(s) -> output/props_r2_shadow.csv")
+    if _pmc is not None:
+        print(f"[props_matchup] {_pmc.flush()} -> output/props_matchup/")
     if not all_tips:
         return pd.DataFrame()
 

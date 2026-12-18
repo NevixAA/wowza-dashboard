@@ -5,7 +5,7 @@ production repo (NevixAA/wowza-betting) by `scripts/build_dashboard_repo.py` and
 Wowza server job `dashboard_sync` (runs every 30 minutes, commits only when the code changed). Any hand edit
 here is overwritten by the next build: change the code in v9 instead.
 
-* Built from v9 commit: `707ca93d2197890732213996424b67b16b780c30` at 2026-12-17T18:17:12Z. Build id `4daf8d59a7d05880`, dashboard schema 1.
+* Built from v9 commit: `5121a478a8f84f22f4d77b1332436ad895b6d882` at 2026-12-18T11:47:05Z. Build id `a157ea5657a9450f`, dashboard schema 1.
 * Code: the dashboard's pages and the modules they import, listed in `deploy/dashboard_manifest.json`.
   No data, no models and no prices are in this repo.
 * Where it runs: self-hosted on the Wowza server, behind a login. The server pulls
