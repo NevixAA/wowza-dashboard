@@ -413,6 +413,49 @@ def get_injured_players(league_id: int, season: str, date_str: str) -> set[int]:
     return injured
 
 
+def get_injured_players_for_fixture(fixture_id: int) -> set[int] | None:
+    """
+    API-Football player IDS listed on /injuries for ONE fixture (that fixture's own list, every entry type,
+    as get_injured_players). Same client, key and 4-hour cache.
+
+    None when no answer could be had (no key, network error, non-200, or an answer that carries an API error):
+    the caller then keeps its previous rule. An empty set is a real answer: nobody is listed.
+
+    WHY (owner 2026-12-18, "injured or missing players never get picks"): get_injured_players is asked for
+    TODAY's date and API-Football's ?date= covers fixtures on that date only, so a player out for a fixture
+    1-4 days ahead was not in it. L. Tolaj (id 180556), listed "Missing Fixture" for fixture 1563336
+    (Sat 2026-12-19) from 18 Dec, kept his props tips on the 18 Dec runs.
+
+    An entry naming a DIFFERENT fixture id is not counted (the list is this fixture's only); an entry without
+    a player id is skipped. Both are counted in the log line.
+    """
+    fid = int(fixture_id)
+    data = _get("/injuries", {"fixture": fid}, cache_hours=4)
+    if not data or data.get("errors"):
+        return None
+    injured: set[int] = set()
+    no_id = other = 0
+    for entry in data.get("response") or []:
+        efx = (entry.get("fixture") or {}).get("id")
+        if efx is not None:
+            try:
+                if int(efx) != fid:
+                    other += 1
+                    continue
+            except (TypeError, ValueError):
+                other += 1
+                continue
+        pid = (entry.get("player") or {}).get("id")
+        try:
+            injured.add(int(pid))
+        except (TypeError, ValueError):
+            no_id += 1
+    if no_id or other:
+        print(f"[injuries] fixture {fid}: {no_id} entr(ies) without a player id, "
+              f"{other} naming another fixture - skipped")
+    return injured
+
+
 def get_fixture_status(league_id: int, season: str, date_str: str, home: str, away: str) -> tuple[str | None, int | None]:
     """
     Check the status of any fixture (played, postponed, cancelled, etc.) regardless of completion.

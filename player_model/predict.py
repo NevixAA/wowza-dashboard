@@ -67,6 +67,52 @@ def _lookup_fixture_id(league, date_str: str, home, away) -> int | None:
         return None
 
 
+def fetch_fixture_injuries(fixture_ids, fetch=None) -> dict[int, set[int]]:
+    """{fixture_id: API-Football player ids listed injured/missing for THAT fixture}, one /injuries?fixture= call
+    per distinct fixture (api_football.get_injured_players_for_fixture, 4-hour cache). A fixture whose list
+    could not be fetched is left out and named in the log line: it keeps the league list for today only (the
+    rule before 2026-12-18). Never raises."""
+    if fetch is None:
+        try:
+            from player_model.api_football import get_injured_players_for_fixture as fetch
+        except Exception as ex:                                        # noqa: BLE001
+            print(f"[predict] per-fixture injury lists unavailable ({type(ex).__name__}: {ex}); "
+                  f"today's league list only")
+            return {}
+    out: dict[int, set[int]] = {}
+    failed: list[int] = []
+    for fid in dict.fromkeys(_af_id(f) for f in fixture_ids):     # distinct, slate order
+        if fid is None:
+            continue
+        try:
+            ids = fetch(fid)
+            ids = None if ids is None else {int(i) for i in ids}
+        except Exception as ex:                                        # noqa: BLE001
+            print(f"[predict] injury list for fixture {fid} failed: {type(ex).__name__}: {ex}")
+            ids = None
+        if ids is None:
+            failed.append(fid)
+            continue
+        out[fid] = ids
+    print(f"[predict] Injury filter (per fixture): {sum(len(v) for v in out.values())} player(s) listed "
+          f"across {len(out)} fixture(s)"
+          + (f"; {len(failed)} fixture list(s) not fetched, those keep today's league list only: "
+             f"{failed[:20]}{' ...' if len(failed) > 20 else ''}" if failed else ""))
+    return out
+
+
+def injured_for_fixture(pid, league, fixture_id, league_today: dict, by_fixture: dict) -> bool:
+    """True when the player is listed injured/missing in his league's list for TODAY (the rule kept from before
+    2026-12-18) or in the list of the fixture being tipped (its own date, owner 2026-12-18: "injured or missing
+    players never get picks"). Ids only."""
+    if pid is None:
+        return False
+    if pid in league_today.get(league, set()):
+        return True
+    fid = _af_id(fixture_id)
+    return fid is not None and pid in by_fixture.get(fid, set())
+
+
 def _compute_market_caps(history_path: Path) -> dict[str, float]:
     """
     Compute per-market probability caps = top-1% career rate among players
@@ -555,8 +601,14 @@ def run_player_predictions(
         print("[predict] no fixture with an API-Football fixture_id - no props tips this run")
         return _pd.DataFrame()
 
-    # ── Pre-fetch injury lists once per league (4 h cache) ────────────────────
+    # ── Pre-fetch injury lists (4 h cache) ────────────────────────────────────
+    # (a) once per league for TODAY (UTC): the rule before 2026-12-18, unchanged;
+    # (b) once per fixture, that fixture's own list (owner 2026-12-18, "injured or missing players never get
+    #     picks"): /injuries?date= covers fixtures on that date only, so (a) alone missed a player out for a
+    #     fixture 1-4 days ahead (L. Tolaj, fixture 1563336, Sat 19 Dec). A player listed in (a) or (b) gets no
+    #     tip (injured_for_fixture). A fixture whose own list could not be fetched keeps (a) only, logged.
     injured_cache: dict[str, set] = {}
+    injured_by_fixture: dict[int, set] = {}
     if _APIFOOTBALL_KEY:
         try:
             from player_model.api_football import get_injured_players as _gip
@@ -575,6 +627,7 @@ def run_player_predictions(
                 print(f"[predict] Injury filter: {_n_inj} injured/suspended players loaded")
         except Exception as _e:
             print(f"[predict] Injury fetch failed: {_e}")
+        injured_by_fixture = fetch_fixture_injuries(bets["fixture_id"].tolist())
 
     payloads = {m: load_model(m) for m in config.SERVED_MARKETS}   # + goals3 (rare research, base rate)
     missing  = [m for m, p in payloads.items() if p is None]
@@ -966,8 +1019,10 @@ def run_player_predictions(
                 if _mpg is not None and not pd.isna(_mpg) and float(_mpg) < config.MIN_STARTER_MINUTES:
                     continue
 
-            # Skip injured / suspended players (API-Football ids, api_football.get_injured_players)
-            if _pid is not None and _pid in injured_cache.get(league, set()):
+            # Skip injured / suspended / missing players (API-Football ids): today's league list or the
+            # list of THIS fixture (api_football.get_injured_players / get_injured_players_for_fixture)
+            if _pid is not None and injured_for_fixture(_pid, league, match_row.get("fixture_id"),
+                                                        injured_cache, injured_by_fixture):
                 continue
 
             _pos_status = position_status(feat_row.get("position"))
