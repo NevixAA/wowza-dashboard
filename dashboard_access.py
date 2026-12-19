@@ -166,6 +166,7 @@ PAGES = [
     ("pages/33_🗂️_Research_Pro.py",      "Research & Pro outputs", "🗂️", "admin"),   # owner 2026-11-29: Pro server outputs, research
     ("pages/34_🗺️_Architecture.py",      "Architecture",      "🗺️", "admin"),   # owner 2026-12-02: data map, replaces the 11-24 static page
     ("pages/35_🧱_Product_Wireframes.py", "Product wireframes", "🧱", "admin"),   # owner 2026-12-02: Phase A design, not live
+    ("pages/36_🏦_Wowza_Bankroll.py",   "Wowza Bankroll",    "🏦", "admin"),   # owner 2026-12-19: real-price bankroll + research lines, private
     ("pages/account.py",                "Account",           "👤", "free"),
 ]
 
@@ -179,7 +180,7 @@ NAV = {
     "Today":        ["pages/00_🎯_Home.py", "pages/free_tips.py", "pages/1_📊_Dashboard.py", "pages/6_⚡_Live.py"],
     "Performance":  ["pages/24_🧾_Clean_Record.py", "pages/30_📅_Weekly_Results.py", "pages/17_🏟️_Leagues.py", "pages/26_📏_Bars.py", "pages/27_🩹_Fixes.py", "pages/28_🔮_Predictions.py",
                      "pages/12_💼_Portfolio.py",
-                     "pages/16_💰_Bankroll.py", "pages/5_🎯_Success_Rates.py"],
+                     "pages/16_💰_Bankroll.py", "pages/36_🏦_Wowza_Bankroll.py", "pages/5_🎯_Success_Rates.py"],
     "Tools":        ["pages/13_⚽_Fantasy.py", "pages/11_👤_Player_Props.py", "pages/14_🧩_Bet_Builder.py"],
     "Research Lab": ["pages/33_🗂️_Research_Pro.py", "pages/35_🧱_Product_Wireframes.py", "pages/18_🔧_League_Research.py", "pages/23_🎲_Specials.py", "pages/20_🧪_Model_Lab.py",
                      "pages/9_🎓_Model_Performance.py",
